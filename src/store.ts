@@ -7,7 +7,7 @@ import { defaultBonus } from "./lib/stats";
 import { useAuth } from "./lib/auth";
 import { mergeLibrary, pullLibrary, pushLibrary } from "./lib/librarySync";
 import { DEFAULT_RUNE_TAGS } from "./lib/runeTags";
-import type { Account, BonusConfig, FocusEntry, Monster, Rune, RuneTagRule, Stats, Unit } from "./lib/types";
+import type { Account, BonusConfig, FocusEntry, Monster, RtaData, Rune, RuneTagRule, Stats, Unit } from "./lib/types";
 
 export const MONSTERS = monstersJson as unknown as Monster[];
 export const MONSTER_MAP = new Map<number, Monster>(MONSTERS.map((m) => [m.id, m]));
@@ -313,6 +313,11 @@ interface Store {
   setArtifactExcluded: (ids: number[], on: boolean) => void;
   /** 將收藏配裝的符文「上符」到指定魔靈（只修改本工具的本機資料） */
   equipRunes: (unitId: number, runeIds: number[]) => number;
+  /**
+   * 把符文設為該魔靈的「RTA 配裝」（只修改本工具的本機資料，不會改寫遊戲存檔）。
+   * 會同步更新 account.rta.loadouts，讓 RTA 排行、符文頁的 RTA 標記一起更新。
+   */
+  equipRtaLoadout: (unitId: number, runeIds: number[]) => number;
   /** 一次將整隊符文上符；同一顆符文只會分配給一隻魔靈 */
   equipTeam: (assignments: { unitId: number; runeIds: number[] }[]) => number;
   /** 新增自訂魔靈（沒有實際擁有，用來試配符／配隊）；回傳新 unit id，失敗回傳 null */
@@ -736,6 +741,41 @@ export const useStore = create<Store>((setState, getState) => ({
 
     const next: Account = { ...account, units, runes: [...runeById.values()] };
     setState({ account: next, runeMap: new Map(next.runes.map((r) => [r.id, r])) });
+    void set(ACCOUNT_KEY, next);
+    return chosen.length;
+  },
+
+  equipRtaLoadout: (unitId, runeIds) => {
+    const account = getState().account;
+    if (!account) return 0;
+    const unit = account.units.find((u) => u.id === unitId);
+    if (!unit) return 0;
+    const runeById = new Map(account.runes.map((r) => [r.id, r]));
+    // 每個位置只取一顆；RTA 配裝與一般配裝互相獨立，不動 rune.occupied
+    const bySlot = new Map<number, number>();
+    for (const id of runeIds) {
+      const r = runeById.get(id);
+      if (!r || !r.slot || bySlot.has(r.slot)) continue;
+      bySlot.set(r.slot, id);
+    }
+    const chosen = [...bySlot.values()].sort(
+      (a, b) => (runeById.get(a)?.slot ?? 9) - (runeById.get(b)?.slot ?? 9),
+    );
+    if (chosen.length === 0) return 0;
+    // 有些舊存檔 / 示範帳號沒有 RTA 區塊，這裡順便建立
+    const rta: RtaData = account.rta ?? { loadouts: {}, favorites: [], runeSync: 0 };
+    const current = rta.loadouts[unitId];
+    const next: Account = {
+      ...account,
+      rta: {
+        ...rta,
+        loadouts: {
+          ...rta.loadouts,
+          [unitId]: { runes: chosen, artifacts: current?.artifacts ?? [] },
+        },
+      },
+    };
+    setState({ account: next });
     void set(ACCOUNT_KEY, next);
     return chosen.length;
   },

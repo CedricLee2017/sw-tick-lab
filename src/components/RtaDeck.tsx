@@ -230,6 +230,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const lockedSet = useMemo(() => new Set(settings.lockedRunes), [settings.lockedRunes]);
   const excludedSet = useMemo(() => new Set(settings.excludedRunes), [settings.excludedRunes]);
   const toggleRuneFlag = useStore((s) => s.toggleRuneFlag);
+  const setRuneFlag = useStore((s) => s.setRuneFlag);
+  const equipRtaLoadoutAction = useStore((s) => s.equipRtaLoadout);
   const notify = useStore((s) => s.notify);
 
   const storageKey = useMemo(() => {
@@ -719,6 +721,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     setComboIndex(at >= 0 ? at : 0);
     saveStoredCombos(comboStorageKey, combos, at >= 0 ? at : 0);
     setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(plan) }, updatedAt: Date.now() }));
+    // 也把這組記成每隻魔靈的 RTA 配裝（本機模擬）：符文頁會顯示 RTA 標記，
+    // RTA 排行、目前配裝明細與下一次配符的種子都會跟著更新。
+    let equipped = 0;
+    for (const m of plan.members) equipped += equipRtaLoadoutAction(m.unitId, m.runeIds);
+    if (equipped > 0) {
+      notify(`已套用這組，並設為 ${plan.members.length} 隻魔靈的 RTA 配裝（只影響本工具）`);
+    }
   };
 
   const runPlan = () => {
@@ -2081,6 +2090,27 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
             <span className="chip gold">{detail.monster.nat}★ 原生</span>
             <span className="chip muted">RTA 獨立配裝</span>
+            {detail.view.runes.length > 0 && (() => {
+              const ids = detail.view.runes.map((r) => r.id);
+              const allExcluded = ids.every((id) => excludedSet.has(id));
+              return (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${allExcluded ? "btn-primary" : "btn-ghost"}`}
+                  onClick={() => {
+                    setRuneFlag("excluded", ids, !allExcluded);
+                    notify(
+                      allExcluded
+                        ? `已取消排除 ${ids.length} 顆符文`
+                        : `已排除這 ${ids.length} 顆 RTA 符文，之後配符不會使用`,
+                    );
+                  }}
+                  title="把目前 RTA 配裝的符文設為「排除」；之後一鍵配符（RTA、配符、一鍵配隊）都不會使用這些符文"
+                >
+                  <Trash2 size={12} /> {allExcluded ? "取消排除這組符文" : "排除這組符文（配符不使用）"}
+                </button>
+              );
+            })()}
             <button
               type="button"
               className="btn btn-sm btn-primary"
@@ -2110,6 +2140,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 <RuneCard
                   rune={r}
                   owner={unitLabel(detail.unit)}
+                  usage={{ deck: false, rta: true }}
                   locked={lockedSet.has(r.id)}
                   excluded={excludedSet.has(r.id)}
                   onToggleLock={() => toggleRuneFlag("locked", r.id)}
@@ -2134,7 +2165,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           )}
           <div className="tiny dim" style={{ marginTop: 12, lineHeight: 1.6 }}>
             目前配置來自存檔的 <span className="mono">world_arena_rune_equip_list</span> /{" "}
-            <span className="mono">world_arena_artifact_equip_list</span>。RTA Deck 的配符結果只會顯示在這一頁，不會改寫遊戲存檔。
+            <span className="mono">world_arena_artifact_equip_list</span>。配符組合按「套用這組」後，這裡會顯示本工具模擬的
+            RTA 配裝（只存在本工具，不會改寫遊戲存檔）。按上面的「排除這組符文」可以讓之後的配符不再使用這些符文。
           </div>
         </Modal>
       )}
@@ -2210,6 +2242,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                         <RuneCard
                           rune={r}
                           owner={labelOf(cell.unit)}
+                          usage={{ deck: false, rta: true }}
                           locked={lockedSet.has(r.id)}
                           excluded={excludedSet.has(r.id)}
                           onToggleLock={() => toggleRuneFlag("locked", r.id)}
@@ -2224,7 +2257,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           })}
 
           <div className="row between wrap" style={{ gap: 8, marginTop: 18 }}>
-            <span className="tiny dim">這是本頁的模擬結果，不會改寫遊戲存檔或 RTA 目前配裝。</span>
+            <span className="tiny dim">
+              按「套用這組」會把符文套用到下方配裝格，並記成這些魔靈的 RTA 配裝（本工具模擬，不會改寫遊戲存檔）。
+            </span>
             <div className="row" style={{ gap: 6 }}>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setComboDetailId(null)}>
                 關閉
@@ -2274,6 +2309,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 <RuneCard
                   rune={r}
                   owner={labelOf(detailResultUnit)}
+                  usage={{ deck: false, rta: true }}
                   locked={lockedSet.has(r.id)}
                   excluded={excludedSet.has(r.id)}
                   onToggleLock={() => toggleRuneFlag("locked", r.id)}
