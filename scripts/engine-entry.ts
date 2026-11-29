@@ -15,6 +15,7 @@ export * from "../src/lib/teamTemplates";
 export * from "../src/lib/teamRoles";
 export * from "../src/lib/rtaDeck";
 export * from "../src/lib/rtaDeckPlan";
+export * from "../src/lib/rtaCombo";
 export {
   GRIND_PROFILES,
   GRIND_ACCEPT_LEVELS,

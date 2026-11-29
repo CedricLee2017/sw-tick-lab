@@ -5,9 +5,10 @@
  * 資料依遊戲存檔（accountGameKey）分開保存，切換存檔不會混在一起。
  */
 import type { StatKey } from "./constants";
+import { normalizeFocus } from "./optimizer";
 import { roleSetup } from "./teamRoles";
 import type { TeamRole } from "./teamOptimizer";
-import type { Stats } from "./types";
+import type { FocusEntry, Stats } from "./types";
 
 export const RTA_DECK_VERSION = 1;
 export const RTA_POOL_MAX = 80;
@@ -36,6 +37,16 @@ export interface RtaDeckSlot {
   min: Partial<Record<StatKey, number>>;
   /** 隊伍評分權重 1–10 */
   weight: number;
+  /**
+   * 焦點屬性（每個位置只從最符合焦點的 15 顆符文中挑選）。
+   * RTA 的焦點有優先次序：先比第 1 優先的屬性，再比第 2 優先，依此類推。
+   */
+  focus: FocusEntry[];
+  /**
+   * 配符優先次序（1 = 最優先）。同時配多隻時，搶同一顆符文會先給優先次序前面的魔靈。
+   * 0 = 未指定（依速度順序）。
+   */
+  priority: number;
   /** 與「前一隻（速度順序較快）」的速度差；第一隻不使用 */
   gap: number;
   /** 是否啟用速度順序（關閉 = 這隻不列入速度串接） */
@@ -125,6 +136,8 @@ export function createDeckSlot(unitId: number | null = null, role: TeamRole = "f
     },
     min: { ...setup.min },
     weight: setup.weight,
+    focus: setup.focus.map((f) => ({ ...f })),
+    priority: 0,
     gap: 1,
     inOrder: true,
   };
@@ -212,6 +225,7 @@ export function applyRoleDefaults(slot: RtaDeckSlot, role: TeamRole): RtaDeckSlo
     },
     min: { ...setup.min },
     weight: setup.weight,
+    focus: setup.focus.map((f) => ({ ...f })),
   };
 }
 
@@ -252,6 +266,8 @@ function cleanSlot(raw: unknown, usedIds: Set<number>): RtaDeckSlot | null {
     mains: { 2: cleanMain(2), 4: cleanMain(4), 6: cleanMain(6) },
     min,
     weight: int(r.weight, 1, 10, 1),
+    focus: normalizeFocus(r.focus),
+    priority: int(r.priority, 0, 30, 0),
     gap: int(r.gap, 0, 999, 1),
     inOrder: r.inOrder !== false,
   };

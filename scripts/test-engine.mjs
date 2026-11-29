@@ -53,6 +53,7 @@ const {
   panelSpeed, panelExtraFor, battleSpeedForPanelExtra, leadBonus, speedBuffPct, tickWithBoost, tickForSpeed, tickAfterBoost, orderSafeFloorSpeeds, followFloor,
   optimizeTeam, runeSupply, teamSetsOf, scoreTeam, TEAM_ROLE_LABELS,
   planRtaDeck,
+  planRtaCombos, planToResults,
   TEAM_TEMPLATES, templateMembers, teamTemplateOf, roleObjective, objectiveOf,
   autoAssignRoles, roleSetup, hasAtbBoost,
   deckSetupFromRunes, normalizeRequiredSets, mergeLibrary,
@@ -2772,6 +2773,75 @@ check("RTA Deck：符文水準（eff）目標會挑效率最高的組合", () =>
     bestEff.topBuilds[0].eff >= bestScore.topBuilds[0].eff,
     "eff 目標的最佳效率不應低於面板評分目標",
   );
+});
+
+/* ── 13c. RTA Deck 多重組合 ───────────────────── */
+console.log("\n[13c] RTA Deck 多重組合（符文不重複、速度差、焦點優先次序）");
+
+const rtaComboReq = (over = {}) => ({
+  members: [
+    rtaDeckCaseMember(900, { gap: 0, priority: 1, focus: [{ key: "spd", weight: 10, rank: 1 }, { key: "cr", weight: 10, rank: 2 }] }),
+    rtaDeckCaseMember(901, { gap: 1, priority: 2, focus: [{ key: "spd", weight: 10, rank: 1 }, { key: "cr", weight: 10, rank: 2 }] }),
+    rtaDeckCaseMember(902, { gap: 2, priority: 3, focus: [{ key: "spd", weight: 10, rank: 1 }, { key: "cr", weight: 10, rank: 2 }] }),
+  ],
+  runes: teamRuneList,
+  bonus: teamBonus,
+  leaderPct: 0,
+  gapMode: "at-least",
+  pool: 7,
+  topK: 12,
+  maxPlans: 12,
+  maxNodes: 250_000,
+  excludeRunes: [],
+  lockedRunes: [],
+  ...over,
+});
+
+check("RTA 組合：會產生多組可行組合，符文不重複且速度差符合", () => {
+  const out = planRtaCombos(rtaComboReq());
+  assert.equal(out.ok, true, out.ok ? "" : out.error);
+  assert.ok(out.plans.length > 1, `應產生多組組合（實際 ${out.plans.length}）`);
+  const keys = new Set();
+  for (const plan of out.plans) {
+    assert.equal(plan.members.length, 3, "每組都要有 3 隻");
+    const ids = plan.members.flatMap((m) => m.runeIds);
+    assert.equal(ids.length, 18);
+    assert.equal(new Set(ids).size, 18, "同一組組合內符文不可重複");
+    assert.equal(plan.gapsOk, true, "速度差應符合設定");
+    for (let i = 1; i < plan.members.length; i++) {
+      assert.ok(
+        plan.members[i - 1].stats.spd > plan.members[i].stats.spd,
+        "後面的魔靈要比前一隻慢",
+      );
+    }
+    keys.add(plan.members.map((m) => m.runeIds.join(",")).join("|"));
+  }
+  assert.equal(keys.size, out.plans.length, "每組組合都必須不同");
+  assert.ok(out.candidates.every((n) => n > 1), "每隻都應有多組候選");
+});
+
+check("RTA 組合：優先次序高的魔靈會先拿到最高速符文（焦點速度優先）", () => {
+  const members = [
+    rtaDeckCaseMember(910, { speedChain: false, priority: 1, focus: [{ key: "spd", weight: 10, rank: 1 }] }),
+    rtaDeckCaseMember(911, { speedChain: false, priority: 2, focus: [{ key: "spd", weight: 10, rank: 1 }] }),
+    rtaDeckCaseMember(912, { speedChain: false, priority: 3, focus: [{ key: "spd", weight: 10, rank: 1 }] }),
+  ];
+  const out = planRtaCombos(rtaComboReq({ members, maxPlans: 6 }));
+  assert.equal(out.ok, true, out.ok ? "" : out.error);
+  assert.ok(out.plans.length > 0);
+  for (const plan of out.plans) {
+    const [a, b, c] = plan.members;
+    assert.ok(a.stats.spd >= b.stats.spd, "priority 1 的速度不應低於 priority 2");
+    assert.ok(b.stats.spd >= c.stats.spd, "priority 2 的速度不應低於 priority 3");
+  }
+});
+
+check("RTA 組合：剛好差 N 速找不到時會回報可行的錯誤訊息", () => {
+  const out = planRtaCombos(
+    rtaComboReq({ gapMode: "exact", members: rtaComboReq().members.map((m, i) => ({ ...m, gap: i === 0 ? 0 : 999 })) }),
+  );
+  assert.equal(out.ok, false, "差距 999 速不可能成立");
+  assert.ok(String(out.error).includes("速度差"), out.error);
 });
 
 /* ── 14. 儲存庫跨裝置合併 ─────────────────────── */

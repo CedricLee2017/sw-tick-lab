@@ -15,7 +15,7 @@ import { optimize, scoreOf, type OptObjective, type TopBuild } from "./optimizer
 import { roleObjective, type TeamRole } from "./teamOptimizer";
 import { deckSlotSets } from "./rtaDeck";
 import { effectiveSetCounts, statsForRunes, type BaseStats } from "./stats";
-import type { Artifact, BonusConfig, Rune, Stats } from "./types";
+import type { Artifact, BonusConfig, FocusEntry, Rune, Stats } from "./types";
 
 export interface RtaDeckPlanMember {
   slotId: string;
@@ -37,6 +37,13 @@ export interface RtaDeckPlanMember {
   /** 是否參與速度串接；false = 不受前一隻速度差限制 */
   speedChain: boolean;
   objective?: OptObjective;
+  /** 焦點屬性（每個位置只從最符合焦點的 15 顆符文中挑選） */
+  focus?: FocusEntry[];
+  /**
+   * 配符優先次序（1 = 最優先）。同時配多隻時，搶同一顆符文會先給優先次序前面的魔靈。
+   * 0 / 未設定 = 依速度順序。
+   */
+  priority?: number;
   /**
    * 目前遊戲中的 RTA 配裝（符文 id）。
    * 搜尋找不到符合條件的組合時，會先檢查這組配裝；

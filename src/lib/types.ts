@@ -5,6 +5,12 @@ import type { StatKey } from "./constants";
 export interface FocusEntry {
   key: StatKey;
   weight: number;
+  /**
+   * 優先次序（1 = 最優先）。RTA Deck 的焦點用它做「字典序」排序：
+   * 先比第 1 優先的屬性數值，相同再比第 2 優先，依此類推。
+   * 未設定 = 依陣列順序（相容舊資料）。
+   */
+  rank?: number;
 }
 
 export interface LeaderSkill {

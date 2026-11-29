@@ -40,7 +40,11 @@ const FOCUS_REF: Record<StatKey, number> = {
   acc: 100,
 };
 
-/** 清掉重複 / 超量 / 非法比重，確保最多 5 組 */
+/**
+ * 清掉重複 / 超量 / 非法比重，確保最多 5 組。
+ * 有指定 rank（優先次序）時保留，讓 RTA Deck 可以用「字典序」挑符文；
+ * 沒指定時不寫入，維持配符 / 一鍵配隊原本的加權行為。
+ */
 export function normalizeFocus(focus: FocusEntry[] | undefined): FocusEntry[] {
   const out: FocusEntry[] = [];
   const seen = new Set<StatKey>();
@@ -48,10 +52,58 @@ export function normalizeFocus(focus: FocusEntry[] | undefined): FocusEntry[] {
     if (!f || !FOCUS_OPTIONS.some((o) => o.key === f.key) || seen.has(f.key)) continue;
     const weight = Math.max(1, Math.min(10, Math.round(Number(f.weight) || 1)));
     seen.add(f.key);
-    out.push({ key: f.key, weight });
+    const entry: FocusEntry = { key: f.key, weight };
+    if (f.rank != null) entry.rank = Math.max(1, Math.min(FOCUS_LIMIT, Math.round(Number(f.rank) || 1)));
+    out.push(entry);
     if (out.length >= FOCUS_LIMIT) break;
   }
   return out;
+}
+
+/** 焦點屬性的優先次序（1 = 最優先；沒有設定 rank 時依陣列順序） */
+function focusRankOf(f: FocusEntry, index: number): number {
+  return Math.max(1, Math.min(FOCUS_LIMIT, Math.round(Number(f.rank ?? index + 1) || 1)));
+}
+
+/**
+ * 把一顆符文換成「依焦點優先次序分層」的分數（每層 = 該層屬性的加權值）。
+ * 比較時用字典序：先比第 1 層，相同再比第 2 層，依此類推。
+ * 例如焦點是速度(1) > 暴率(2) > 攻擊(3) > 體力(4)，
+ * 速度最高的符文一定會排在第一位，即使其他屬性總和較低。
+ */
+function focusTiersOf(rune: Rune, list: FocusEntry[]): number[] {
+  const info = new Map<StatKey, { weight: number; rank: number }>();
+  list.forEach((f, i) => info.set(f.key, { weight: f.weight, rank: focusRankOf(f, i) }));
+  const tiers: number[] = new Array(FOCUS_LIMIT).fill(0);
+  const add = (t: number, value: number, mult = 1) => {
+    const k = STAT_TYPES[t]?.key;
+    if (!k) return;
+    const meta = info.get(k);
+    if (!meta) return;
+    const name = MAX_STAT_NAME[t];
+    const maxV = name ? (SUB_STAT_MAX[name]?.[`g${Math.min(6, Math.max(1, rune.grade))}`] ?? 1) : 1;
+    const norm = value / Math.max(1, maxV);
+    tiers[meta.rank - 1] += meta.weight * norm * mult;
+  };
+  add(rune.main.t, rune.main.v, 2.2);
+  if (rune.prefix?.t) add(rune.prefix.t, rune.prefix.v, 0.7);
+  for (const s of rune.subs) add(s.t, s.v + s.g, 1);
+  return tiers;
+}
+
+/** 字典序比較（回傳 >0 = a 較好）：用於焦點優先次序 */
+function compareTiers(a: number[], b: number[]): number {
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** 這組焦點是否使用優先次序（沒有 rank 時維持原本的加權排序） */
+export function focusHasRank(focus: FocusEntry[] | undefined): boolean {
+  return (focus ?? []).some((f) => f.rank != null);
 }
 
 /** 這組配裝對焦點屬性的契合度（0~100%，依比重加權） */
@@ -483,12 +535,17 @@ export function optimize(req: OptRequest): OptResult {
    * - 沒有 FOCUS 時才退回通用綜合權重。
    */
   const focusRank = focusList.length > 0;
+  /** 有設定優先次序（RTA Deck）時改用字典序；否則維持原本的加權排序 */
+  const focusOrdered = focusRank && focusHasRank(focusList);
   const skillWeights = objective === "skill" && skillObjective ? skillRankWeights(skillObjective.skill) : null;
   const wRank: Record<StatKey, number> = focusRank
     ? { hp: 0, atk: 0, def: 0, spd: 0, cr: 0, cd: 0, res: 0, acc: 0 }
     : (skillWeights ?? w);
   if (focusRank) for (const f of focusList) wRank[f.key] = f.weight;
   const rankValue = (r: Rune) => runeValue(r, wRank, focusRank ? undefined : focusWeight) + r.eff * 0.01;
+  const tiersValue = (r: Rune) => (focusOrdered ? focusTiersOf(r, focusList) : null);
+  const compareRank = (a: { v: number; tiers: number[] | null }, b: { v: number; tiers: number[] | null }) =>
+    a.tiers && b.tiers ? compareTiers(b.tiers, a.tiers) || b.v - a.v : b.v - a.v;
 
   // 每個位置候選：上限 15 顆（15⁶ = 11,390,625 組，一次「完整」預算就能全部算完）
   // 符文 id 可能超過 32 位元（SWEX 是 64-bit），所以結果只存「密集索引」，還原時再查表
@@ -541,9 +598,14 @@ export function optimize(req: OptRequest): OptResult {
       if (!allowEquipped) list = list.filter((r) => r.occupied === 0 || r.occupied === targetUnit);
       if (strictSets) list = list.filter((r) => requiredIds.has(r.set) || (intangible && r.set === INTANGIBLE_ID));
     }
+    const rankOfRune = new Map<number, { v: number; tiers: number[] | null }>();
     const scored = list
-      .map((r) => ({ r, v: rankValue(r), spd: runeSpeed(r) }))
-      .sort((a, b) => b.v - a.v);
+      .map((r) => {
+        const item = { r, v: rankValue(r), spd: runeSpeed(r), tiers: tiersValue(r) };
+        rankOfRune.set(r.id, { v: item.v, tiers: item.tiers });
+        return item;
+      })
+      .sort(compareRank);
 
     // 名額有限（18 顆），先保留「維持可行」的少量符文，其餘全部給 FOCUS 排序。
     // 不保留的話，真實帳號可能湊不出指定套裝或達不到速度下限。
@@ -593,7 +655,7 @@ export function optimize(req: OptRequest): OptResult {
       const speedOf = new Map(scored.map((x) => [x.r.id, x.spd]));
       picked.sort((a, b) => (speedOf.get(b.id) ?? 0) - (speedOf.get(a.id) ?? 0));
     } else {
-      picked.sort((a, b) => rankValue(b) - rankValue(a));
+      picked.sort((a, b) => compareRank(rankOfRune.get(a.id)!, rankOfRune.get(b.id)!));
     }
 
     slots.push({

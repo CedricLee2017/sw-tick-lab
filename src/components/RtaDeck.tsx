@@ -43,13 +43,17 @@ import {
   type RtaDeckState,
 } from "../lib/rtaDeck";
 import {
-  planRtaDeck,
   speedGapIssues,
   type RtaDeckPlanMember,
   type RtaDeckPlanOutcome,
   type RtaDeckPlanProgress,
   type RtaDeckPlanRequest,
 } from "../lib/rtaDeckPlan";
+import {
+  type RtaComboPlan,
+  type RtaComboRequest,
+} from "../lib/rtaCombo";
+import { FocusEditor } from "./FocusEditor";
 import { TEAM_ROLE_LABELS, type TeamRole } from "../lib/teamOptimizer";
 import { baseStats, defaultBonus, effectiveSetCounts, setSummary, statsForRunes } from "../lib/stats";
 import type { Account, Artifact, Monster, Rune, Unit } from "../lib/types";
@@ -85,40 +89,25 @@ const MIN_LABEL: Record<StatKey, string> = {
 };
 
 const BUDGETS = {
-  fast: { label: "快速", pool: 8, topK: 3, nodes: 600_000 },
-  standard: { label: "標準", pool: 10, topK: 5, nodes: 1_500_000 },
-  full: { label: "完整", pool: 12, topK: 8, nodes: 3_000_000 },
+  fast: { label: "快速", pool: 10, topK: 12, nodes: 600_000 },
+  standard: { label: "標準", pool: 12, topK: 20, nodes: 1_500_000 },
+  full: { label: "完整", pool: 15, topK: 32, nodes: 3_000_000 },
 } as const;
 type BudgetKey = keyof typeof BUDGETS;
 
-/** 配符結果表格的排序欄位（與配符頁的排序選項一致，另加「手動順序」） */
-type RtaTableSort =
-  | "manual"
-  | "spd"
-  | "hp"
-  | "def"
-  | "atk"
-  | "ehp"
-  | "cr"
-  | "cd"
-  | "res"
-  | "acc"
-  | "eff"
-  | "score";
+/** 組合表格一頁顯示幾組 */
+const COMBO_PAGE_SIZE = 20;
+/** 一次要產生幾組組合 */
+const COMBO_PLAN_COUNTS = [20, 60, 100] as const;
 
-const RTA_TABLE_SORTS: { key: RtaTableSort; label: string }[] = [
-  { key: "manual", label: "手動順序" },
-  { key: "spd", label: "速度" },
-  { key: "hp", label: "體力" },
-  { key: "def", label: "防禦" },
-  { key: "atk", label: "攻擊" },
-  { key: "ehp", label: "有效體力 EHP" },
-  { key: "cr", label: "暴擊率" },
-  { key: "cd", label: "暴擊傷害" },
-  { key: "res", label: "效果抵抗" },
-  { key: "acc", label: "效果命中" },
-  { key: "eff", label: "符文效率" },
-  { key: "score", label: "面板評分" },
+/** 組合表格的排序欄位 */
+type ComboSort = "score" | "focus" | "eff" | "spd";
+
+const COMBO_SORTS: { key: ComboSort; label: string }[] = [
+  { key: "score", label: "組合分數" },
+  { key: "focus", label: "平均焦點契合" },
+  { key: "eff", label: "平均符文效率" },
+  { key: "spd", label: "最快成員速度" },
 ];
 
 const setsOf = (runes: Rune[]) => {
@@ -214,6 +203,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   }, [deck]);
 
   const update = (fn: (prev: RtaDeckState) => RtaDeckState) => {
+    // 設定一改，舊的組合就不再對應目前的條件；先清掉避免誤用
+    setCombos([]);
+    setComboIndex(0);
+    setComboPage(0);
     setDeck((prev) => ({ ...fn(prev), updatedAt: Date.now() }));
   };
 
@@ -333,9 +326,20 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const [resultSlotId, setResultSlotId] = useState<string | null>(null);
   const [budgetKey, setBudgetKey] = useState<BudgetKey>("standard");
   const budget = BUDGETS[budgetKey];
-  /** 配符結果表格：排序方式；manual = 依下方手動順序 */
-  const [tableSort, setTableSort] = useState<RtaTableSort>("manual");
-  const [tableSortDir, setTableSortDir] = useState<"desc" | "asc">("desc");
+  /** 配符組合：一次產生多組（符文不重複＋速度差），用表格列出 */
+  const [combos, setCombos] = useState<RtaComboPlan[]>([]);
+  const [comboIndex, setComboIndex] = useState(0);
+  const [comboSort, setComboSort] = useState<ComboSort>("score");
+  const [comboPage, setComboPage] = useState(0);
+  /** 一次要產生幾組組合 */
+  const [planCount, setPlanCount] = useState<number>(60);
+
+  // 換帳號（存檔）時清掉上一份存檔的組合，避免表格顯示到別人的符文
+  useEffect(() => {
+    setCombos([]);
+    setComboIndex(0);
+    setComboPage(0);
+  }, [storageKey]);
   /** 戰鬥速度面板要顯示目前 RTA 配裝，還是上次配符結果 */
   const [speedSource, setSpeedSource] = useState<SpeedSource>("current");
   /** RTA Deck 的分頁：自己的配裝 / SWC 支援魔靈樣本 */
@@ -545,39 +549,6 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     notify("已依目前速度重新排序");
   };
 
-  /** 只移動「有選魔靈」的格子，避免和空白格混在一起 */
-  const moveConfiguredSlot = (id: string, delta: number) => {
-    update((prev) => {
-      const configured = orderedSlots(prev).filter((s) => s.unitId != null);
-      const at = configured.findIndex((s) => s.id === id);
-      const to = Math.max(0, Math.min(configured.length - 1, at + delta));
-      if (at < 0 || at === to) return prev;
-      const next = [...configured];
-      const [moved] = next.splice(at, 1);
-      next.splice(to, 0, moved);
-      const used = new Set(next.map((s) => s.id));
-      const rest = prev.slots.filter((s) => !used.has(s.id)).map((s) => s.id);
-      return { ...prev, speedOrder: [...next.map((s) => s.id), ...rest] };
-    });
-  };
-
-  /** 直接指定位置（1 起算）；超出範圍會夾在頭尾 */
-  const setConfiguredSlotPosition = (id: string, position: number) => {
-    const target = Math.max(1, Math.round(position || 1)) - 1;
-    update((prev) => {
-      const configured = orderedSlots(prev).filter((s) => s.unitId != null);
-      const at = configured.findIndex((s) => s.id === id);
-      const to = Math.max(0, Math.min(configured.length - 1, target));
-      if (at < 0 || at === to) return prev;
-      const next = [...configured];
-      const [moved] = next.splice(at, 1);
-      next.splice(to, 0, moved);
-      const used = new Set(next.map((s) => s.id));
-      const rest = prev.slots.filter((s) => !used.has(s.id)).map((s) => s.id);
-      return { ...prev, speedOrder: [...next.map((s) => s.id), ...rest] };
-    });
-  };
-
   /** 進行中的配符 */
   const workerRef = useRef<Worker | null>(null);
   const runIdRef = useRef(0);
@@ -597,14 +568,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const readyMembers = configured.filter((s) => s.unitId != null);
   const speedChain = speedRows(deck);
 
-  const runPlan = () => {
-    if (!account) return notify("請先匯入存檔", "err");
-    if (configured.length === 0) return notify("請先新增配裝格並選擇魔靈", "err");
-    const missing = deck.slots.filter((s) => s.unitId == null);
-    if (missing.length > 0) {
-      // 空白格不影響配符，但提醒使用者還有格子沒選魔靈
-      notify(`有 ${missing.length} 個空白格不會參與配符`);
-    }
+  /** 建立引擎用的成員資料（焦點屬性、焦點優先次序與配符優先次序一起帶入） */
+  const buildMembers = (): RtaDeckPlanMember[] => {
+    if (!account) return [];
     const chainIds = new Set(speedChain.map((s) => s.id));
     const members: RtaDeckPlanMember[] = configured.map((slot) => {
       const unit = unitOf(slot.unitId);
@@ -626,6 +592,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         // 這隻實際吃到的速度隊長 %（Element 隊長技只套用到同屬性）
         leaderPct: leaderPctFor(monster),
         objective: deck.objective,
+        focus: slot.focus.map((f) => ({ ...f })),
+        priority: slot.priority,
         // 目前遊戲中的 RTA 配裝：搜尋失敗時可直接沿用（並把神器固定值計入）
         seedRunes: account.rta?.loadouts?.[unit.id]?.runes ?? [],
         seedArtifacts: (account.rta?.loadouts?.[unit.id]?.artifacts ?? [])
@@ -635,28 +603,71 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     });
     // 把速度串接的成員排前面，其餘接在後面且不受速度差限制
     members.sort((a, b) => Number(b.speedChain) - Number(a.speedChain));
+    return members;
+  };
 
-    const req: RtaDeckPlanRequest = {
+  /** RTA 只吃符文 / 套裝 / 神器與速度隊長；建築、Buff、公會技能都不計 */
+  const rtaBonus = {
+    ...settings.bonus,
+    towerSpd: 0,
+    towerAtk: 0,
+    towerHp: 0,
+    towerDef: 0,
+    towerCd: 0,
+    elementAtk: 0,
+    guildAtk: 0,
+    guildHp: 0,
+    guildDef: 0,
+    guildCd: 0,
+    buffSpd: 0,
+    useGuild: false,
+    useElementTower: false,
+    grind: true,
+  };
+
+  const resultsOfPlan = (plan: RtaComboPlan): Record<string, RtaDeckResult> => {
+    const out: Record<string, RtaDeckResult> = {};
+    for (const m of plan.members) {
+      out[m.slotId] = {
+        slotId: m.slotId,
+        runeIds: m.runeIds,
+        stats: m.stats,
+        ehp: m.ehp,
+        score: m.score,
+        eff: m.eff,
+        focusFit: m.focusFit,
+        objective: m.objective,
+        notes: m.notes,
+      };
+    }
+    return out;
+  };
+
+  /** 套用某一組組合：下方每個配裝格、速度面板與明細都會跟著換 */
+  const applyCombo = (plan: RtaComboPlan) => {
+    const at = combos.findIndex((p) => p.index === plan.index);
+    setComboIndex(at >= 0 ? at : 0);
+    setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(plan) }, updatedAt: Date.now() }));
+  };
+
+  const runPlan = () => {
+    if (!account) return notify("請先匯入存檔", "err");
+    if (configured.length === 0) return notify("請先新增配裝格並選擇魔靈", "err");
+    const missing = deck.slots.filter((s) => s.unitId == null);
+    if (missing.length > 0) {
+      // 空白格不影響配符，但提醒使用者還有格子沒選魔靈
+      notify(`有 ${missing.length} 個空白格不會參與配符`);
+    }
+    const members = buildMembers();
+    const useCombos = members.length <= 8;
+    if (!useCombos) {
+      notify(`超過 8 隻時改用逐隻配符（組合表格只保留 1 組），需要多組組合請減少同時配符的魔靈。`);
+    }
+
+    const baseReq = {
       members,
       runes: account.runes,
-      // RTA 只吃符文 / 套裝 / 神器與速度隊長；建築、Buff、公會技能都不計
-      bonus: {
-        ...settings.bonus,
-        towerSpd: 0,
-        towerAtk: 0,
-        towerHp: 0,
-        towerDef: 0,
-        towerCd: 0,
-        elementAtk: 0,
-        guildAtk: 0,
-        guildHp: 0,
-        guildDef: 0,
-        guildCd: 0,
-        buffSpd: 0,
-        useGuild: false,
-        useElementTower: false,
-        grind: true,
-      },
+      bonus: rtaBonus,
       leaderPct: deck.leaderOn ? Math.max(0, Math.min(50, deck.leaderPct)) : 0,
       gapMode: deck.gapMode,
       pool: budget.pool,
@@ -669,7 +680,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     workerRef.current?.terminate();
     let worker: Worker;
     try {
-      worker = new Worker(new URL("../lib/rtaDeck.worker.ts", import.meta.url), { type: "module" });
+      // 兩個 worker 都用靜態 URL，Vite 才能把它們一起打包
+      worker = useCombos
+        ? new Worker(new URL("../lib/rtaCombo.worker.ts", import.meta.url), { type: "module" })
+        : new Worker(new URL("../lib/rtaDeck.worker.ts", import.meta.url), { type: "module" });
     } catch {
       return setError("瀏覽器無法啟動配符運算模組，請重新整理或改用 Chrome / Edge。");
     }
@@ -677,6 +691,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const id = ++runIdRef.current;
     setRunning(true);
     setError(null);
+    setCombos([]);
+    setComboIndex(0);
+    setComboPage(0);
     setProgress({ index: 0, total: members.length, slotId: "", label: "準備中…" });
 
     const timer = window.setTimeout(() => {
@@ -684,7 +701,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       worker.terminate();
       workerRef.current = null;
       setRunning(false);
-      setError("配符超過 3 分鐘，已停止。請改用「快速」預算、降低結果數或減少配裝格。");
+      setError("配符超過 3 分鐘，已停止。請改用「快速」預算、降低組合數或減少配裝格。");
     }, 180_000);
 
     const done = () => {
@@ -696,7 +713,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     worker.onmessage = (e: MessageEvent<{
       id: number;
       progress?: RtaDeckPlanProgress;
-      out?: RtaDeckPlanOutcome;
+      out?: RtaDeckPlanOutcome | import("../lib/rtaCombo").RtaComboOutcome;
       error?: string;
     }>) => {
       if (e.data.id !== id) return;
@@ -710,12 +727,29 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       if (!e.data.out) return;
       done();
       setRunning(false);
-      if (!e.data.out.ok) {
-        setError(e.data.out.error);
+      const out = e.data.out;
+      if (!out.ok) {
+        setError(out.error);
         return;
       }
+      if ("plans" in out) {
+        const plans = out.plans;
+        setCombos(plans);
+        setComboIndex(0);
+        setComboPage(0);
+        const first = plans[0];
+        if (first) {
+          setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(first) }, updatedAt: Date.now() }));
+        }
+        if (out.notes.length > 0) notify(out.notes.join(" "));
+        notify(
+          `RTA 配符完成：${plans.length} 組組合（${members.length} 隻，${Math.round(out.ms / 100) / 10} 秒）`,
+        );
+        return;
+      }
+      // 逐隻模式（超過 8 隻）
       const results: Record<string, RtaDeckResult> = { ...deck.results };
-      for (const m of e.data.out.members) {
+      for (const m of out.members) {
         results[m.slotId] = {
           slotId: m.slotId,
           runeIds: m.runeIds,
@@ -729,7 +763,25 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         };
       }
       setDeck((prev) => ({ ...prev, results, updatedAt: Date.now() }));
-      notify(`RTA Deck 配符完成：${e.data.out.members.length} 隻（${Math.round(e.data.out.ms / 100) / 10} 秒）`);
+      setCombos([
+        {
+          index: 1,
+          members: out.members,
+          score: 0,
+          focusFit:
+            out.members.length > 0
+              ? Math.round((out.members.reduce((s, m) => s + m.focusFit, 0) / out.members.length) * 10) / 10
+              : 0,
+          totalEff:
+            out.members.length > 0
+              ? Math.round((out.members.reduce((s, m) => s + m.eff, 0) / out.members.length) * 10) / 10
+              : 0,
+          gaps: [],
+          gapsOk: true,
+          notes: [],
+        },
+      ]);
+      notify(`RTA Deck 配符完成：${out.members.length} 隻（${Math.round(out.ms / 100) / 10} 秒）`);
     };
     worker.onerror = (ev) => {
       console.error("rta deck worker error", ev);
@@ -737,7 +789,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       setRunning(false);
       setError("配符運算模組載入失敗（可能是網站剛更新）。請按 Ctrl + F5 重新整理後再試。");
     };
-    worker.postMessage({ id, req });
+    if (useCombos) {
+      const req: RtaComboRequest = { ...baseReq, maxPlans: planCount };
+      worker.postMessage({ id, req });
+    } else {
+      const req: RtaDeckPlanRequest = baseReq;
+      worker.postMessage({ id, req });
+    }
   };
 
   const cancelPlan = () => {
@@ -825,58 +883,44 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     });
   const manualSpeedCount = poolRows.filter((row) => row.adjust !== 0).length;
 
-  /** 配符結果表格：依手動順序（speedOrder）列出所有已選魔靈 */
-  const tableSlots = orderedSlots(deck).filter((slot) => slot.unitId != null);
-  const tableRows = tableSlots.flatMap((slot, index) => {
-    const unit = unitOf(slot.unitId);
-    const monster = monsterOfUnit(unit);
-    if (!unit || !monster) return [];
-    const result = deck.results[slot.id];
-    const speed = rtaSpeedOf(slot);
-    const view = account ? rtaView(account, unit, monster, leaderPctFor(monster), grind) : null;
-    const stats = result?.stats ?? view?.stats;
-    const ehp = result?.ehp ?? stats?.ehp ?? 0;
-    const runes = result
-      ? result.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r)
-      : view?.runes ?? [];
-    return [
-      {
-        slot,
-        unit,
-        monster,
-        result,
-        speed,
-        stats,
-        ehp,
-        runes,
-        sets: setsOf(runes),
-        order: index + 1,
-      },
-    ];
-  });
+  /**
+   * 配符組合表格：每一列 = 一組「所有魔靈同時配好、符文不重複」的組合。
+   * 表格欄位依目前配裝格（速度順序）排列。
+   */
+  const comboSlots = orderedSlots(deck).filter((slot) => slot.unitId != null);
+  const comboRows = combos
+    .map((plan) => {
+      const bySlot = new Map(plan.members.map((m) => [m.slotId, m]));
+      const cells = comboSlots.map((slot) => {
+        const unit = unitOf(slot.unitId);
+        const monster = monsterOfUnit(unit);
+        const m = bySlot.get(slot.id);
+        const runes = m ? m.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r) : [];
+        return { slot, unit, monster, member: m, runes, sets: setsOf(runes) };
+      });
+      return { plan, cells };
+    })
+    .filter((row) => row.cells.some((c) => !!c.member));
 
-  const tableRowsShown = [...tableRows];
-  if (tableSort !== "manual") {
-    const valueOf = (row: (typeof tableRows)[number]) => {
-      switch (tableSort) {
-        case "spd": return row.speed?.battleSpd ?? row.stats?.spd ?? 0;
-        case "hp": return row.stats?.hp ?? 0;
-        case "atk": return row.stats?.atk ?? 0;
-        case "def": return row.stats?.def ?? 0;
-        case "ehp": return row.ehp;
-        case "cr": return row.stats?.cr ?? 0;
-        case "cd": return row.stats?.cd ?? 0;
-        case "res": return row.stats?.res ?? 0;
-        case "acc": return row.stats?.acc ?? 0;
-        case "eff": return row.result?.eff ?? 0;
-        case "score": return row.result?.score ?? 0;
-        default: return 0;
-      }
-    };
-    tableRowsShown.sort((a, b) =>
-      tableSortDir === "desc" ? valueOf(b) - valueOf(a) : valueOf(a) - valueOf(b),
-    );
-  }
+  const comboValue = (row: (typeof comboRows)[number]) => {
+    switch (comboSort) {
+      case "focus": return row.plan.focusFit;
+      case "eff": return row.plan.totalEff;
+      case "spd": return Math.max(0, ...row.plan.members.map((m) => m.stats.spd));
+      default: return row.plan.score;
+    }
+  };
+  const comboRowsShown = [...comboRows].sort((a, b) => comboValue(b) - comboValue(a));
+  const comboPageCount = Math.max(1, Math.ceil(comboRowsShown.length / COMBO_PAGE_SIZE));
+  const comboPageSafe = Math.min(comboPage, comboPageCount - 1);
+  const comboPageStart = comboPageSafe * COMBO_PAGE_SIZE;
+  const comboPageRows = comboRowsShown.slice(comboPageStart, comboPageStart + COMBO_PAGE_SIZE);
+  const activeCombo = combos[comboIndex];
+  const activeComboIds = new Set(activeCombo?.members.flatMap((m) => m.runeIds) ?? []);
+  /** 目前套用的組合在「表格顯示順序」中的第幾組（1 起算） */
+  const activeComboShown = activeCombo
+    ? comboRowsShown.findIndex((r) => r.plan.index === activeCombo.index) + 1
+    : 0;
 
   const leaderDesc =
     !deck.leaderOn
@@ -1163,6 +1207,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             <div className="card-title">RTA Deck · 配裝與速度順序</div>
             <div className="card-sub">
               最多 {RTA_SLOTS_MAX} 隻。速度順序與數值下限是「限制條件」，預設在符合條件下把符文評分（水準）最大化。
+              每隻可在「設定」裡加焦點屬性（含優先次序）與配符優先次序；一鍵配符會同時產生多組「符文不重複」的組合。
             </div>
           </div>
           <div className="row wrap" style={{ gap: 6 }}>
@@ -1184,6 +1229,17 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 <option key={k} value={k}>
                   預算：{BUDGETS[k].label}
                 </option>
+              ))}
+            </select>
+            <select
+              className="select"
+              style={{ width: 118 }}
+              value={planCount}
+              onChange={(e) => setPlanCount(Number(e.target.value))}
+              title="一次產生幾組組合（表格每頁 20 組）"
+            >
+              {COMBO_PLAN_COUNTS.map((n) => (
+                <option key={n} value={n}>組合：{n} 組</option>
               ))}
             </select>
             <button type="button" className="btn btn-sm btn-primary" onClick={runPlan} disabled={running || readyMembers.length === 0}>
@@ -1292,199 +1348,204 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             </div>
           )}
 
-          {/* 配符結果表格：可手動排順序 */}
+          {/* 配符組合表格：每一列 = 一組同時配好的組合 */}
           <div className="card-pad" style={{ borderTop: "1px solid var(--line-soft)" }}>
             <div className="row between wrap" style={{ gap: 8 }}>
               <div>
                 <div className="card-title" style={{ fontSize: 13 }}>
                   <ListOrdered size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
-                  配符結果表格
+                  配符組合表格
                   <span className="dim tiny" style={{ fontWeight: 400 }}>
-                    {" "}· {tableRows.length} 隻
+                    {" "}· {comboRowsShown.length} 組
                   </span>
                 </div>
                 <div className="tiny dim">
-                  手動順序會套用到速度串接；可用 ↑↓ 或直接輸入位置。{tableSort !== "manual" && "目前依數值排序，切回「手動順序」才能調整。"}
+                  每一列是一組「{comboSlots.length} 隻同時配好」的組合：符文不重複，並套用速度順序與速度差。
+                  焦點優先次序前面的魔靈會先拿走最符合焦點的符文；點一列即可套用。
                 </div>
               </div>
               <div className="row wrap" style={{ gap: 6 }}>
+                <span className="tiny dim">組合數</span>
+                <select
+                  className="select"
+                  style={{ width: 110 }}
+                  value={planCount}
+                  onChange={(e) => setPlanCount(Number(e.target.value))}
+                  title="一次產生幾組組合；數量越多，運算時間越長"
+                >
+                  {COMBO_PLAN_COUNTS.map((n) => (
+                    <option key={n} value={n}>{n} 組</option>
+                  ))}
+                </select>
                 <span className="tiny dim">排序</span>
                 <select
                   className="select"
-                  style={{ width: 150 }}
-                  value={tableSort}
+                  style={{ width: 140 }}
+                  value={comboSort}
                   onChange={(e) => {
-                    setTableSort(e.target.value as RtaTableSort);
-                    setTableSortDir("desc");
+                    setComboSort(e.target.value as ComboSort);
+                    setComboPage(0);
                   }}
                 >
-                  {RTA_TABLE_SORTS.map((s) => (
+                  {COMBO_SORTS.map((s) => (
                     <option key={s.key} value={s.key}>{s.label}</option>
                   ))}
                 </select>
-                {tableSort !== "manual" && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => setTableSortDir((d) => (d === "desc" ? "asc" : "desc"))}
-                    title="切換排序方向"
-                  >
-                    {tableSortDir === "desc" ? "↓ 高到低" : "↑ 低到高"}
-                  </button>
-                )}
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
                   onClick={orderByCurrentSpeed}
-                  disabled={tableRows.length === 0}
-                  title="依目前／配符後速度由快到慢重排"
+                  disabled={comboSlots.length === 0}
+                  title="依目前／配符後速度由快到慢重排速度順序"
                 >
                   <RefreshCw size={11} /> 依速度重排
                 </button>
               </div>
             </div>
 
-            {tableRows.length === 0 ? (
+            {comboRowsShown.length === 0 ? (
               <div className="empty tiny" style={{ padding: "18px 0" }}>
-                還沒有加入配裝格的魔靈。
+                {comboSlots.length === 0
+                  ? "還沒有加入配裝格的魔靈。"
+                  : "還沒有一鍵配符結果。按上方「一鍵配 N 隻」就會列出所有組合。"}
               </div>
             ) : (
-              <div className="table-scroll" style={{ marginTop: 8 }}>
-                <table className="table rta-result-table" style={{ minWidth: 1320 }}>
-                  <thead>
-                    <tr>
-                      <th style={{ width: 96 }}>順序</th>
-                      <th>魔靈</th>
-                      <th>定位</th>
-                      <th className="num">速度</th>
-                      <th className="num">HP</th>
-                      <th className="num">ATK</th>
-                      <th className="num">DEF</th>
-                      <th className="num">EHP</th>
-                      <th className="num">暴率</th>
-                      <th className="num">暴傷</th>
-                      <th className="num">抵抗</th>
-                      <th className="num">命中</th>
-                      <th>套裝</th>
-                      <th className="num">效率</th>
-                      <th className="num">評分</th>
-                      <th>備註</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tableRowsShown.map((row, index) => {
-                      const spd = row.speed?.battleSpd ?? row.stats?.spd ?? 0;
-                      const setText = Object.keys(row.sets).length > 0 ? setSummary(row.sets) : "—";
-                      return (
-                        <tr key={row.slot.id}>
-                          <td>
-                            <div className="rta-result-order">
-                              <NumberInput
-                                className="input mono"
-                                min={1}
-                                max={Math.max(1, tableRows.length)}
-                                value={row.order}
-                                onChange={(v) => setConfiguredSlotPosition(row.slot.id, v)}
-                                disabled={tableSort !== "manual"}
-                                style={{ width: 46, padding: "3px 5px", textAlign: "center" }}
-                                title="手動順序（1 = 最前）"
-                              />
-                              <span className="order-stepper-btns">
-                                <button
-                                  type="button"
-                                  className="order-step"
-                                  aria-label="往前"
-                                  title="往前一位"
-                                  disabled={tableSort !== "manual" || row.order <= 1}
-                                  onClick={() => moveConfiguredSlot(row.slot.id, -1)}
-                                >
-                                  <ArrowUp size={10} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="order-step"
-                                  aria-label="往後"
-                                  title="往後一位"
-                                  disabled={tableSort !== "manual" || row.order >= tableRows.length}
-                                  onClick={() => moveConfiguredSlot(row.slot.id, 1)}
-                                >
-                                  <ArrowDown size={10} />
-                                </button>
+              <>
+                <div className="row between wrap" style={{ gap: 8, marginTop: 8 }}>
+                  <span className="tiny dim">
+                    目前套用第 <b className="gold">{activeComboShown > 0 ? activeComboShown : comboIndex + 1}</b> 組
+                    {" · "}每頁 {COMBO_PAGE_SIZE} 組
+                    {" · "}共使用 {activeComboIds.size} 顆符文
+                    {combos.length < comboRowsShown.length && `（顯示 ${comboRowsShown.length}）`}
+                  </span>
+                  <div className="row" style={{ gap: 5 }}>
+                    <button
+                      type="button"
+                      className="chip muted"
+                      style={{ cursor: "pointer" }}
+                      disabled={comboPageSafe <= 0}
+                      onClick={() => setComboPage((p) => Math.max(0, p - 1))}
+                      title="上一頁"
+                    >
+                      ‹
+                    </button>
+                    <span className="tiny dim">第 {comboPageSafe + 1} / {comboPageCount} 頁</span>
+                    <button
+                      type="button"
+                      className="chip muted"
+                      style={{ cursor: "pointer" }}
+                      disabled={comboPageSafe >= comboPageCount - 1}
+                      onClick={() => setComboPage((p) => Math.min(comboPageCount - 1, p + 1))}
+                      title="下一頁"
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+
+                <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
+                  <span className="tiny dim">對照</span>
+                  {comboSlots.map((slot, i) => {
+                    const unit = unitOf(slot.unitId);
+                    const monster = monsterOfUnit(unit);
+                    return (
+                      <span key={slot.id} className="chip muted" title="表格中這個區塊的數值屬於這隻魔靈">
+                        <MonsterIcon id={monster?.id ?? 0} size={14} />
+                        {i + 1}. {labelOf(unit)}
+                        {slot.priority > 0 && <span className="gold tiny">優先 {slot.priority}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                <div className="table-scroll" style={{ marginTop: 6 }}>
+                  <table className="table rta-combo-table" style={{ minWidth: 140 + comboSlots.length * 330 }}>
+                    <thead>
+                      <tr>
+                        <th rowSpan={2} style={{ width: 44 }}>#</th>
+                        <th rowSpan={2} className="num" style={{ width: 70 }}>分數</th>
+                        {comboSlots.map((slot, i) => {
+                          const unit = unitOf(slot.unitId);
+                          const monster = monsterOfUnit(unit);
+                          return (
+                            <th key={slot.id} colSpan={6} className="rta-combo-group">
+                              <span className="row" style={{ gap: 4, justifyContent: "center" }}>
+                                <MonsterIcon id={monster?.id ?? 0} size={16} />
+                                {i + 1}. {labelOf(unit)}
+                                <span className="tiny dim">{TEAM_ROLE_LABELS[slot.role]}</span>
                               </span>
-                              <input
-                                type="checkbox"
-                                checked={row.slot.inOrder}
-                                onChange={(e) => updateSlot(row.slot.id, { inOrder: e.target.checked })}
-                                title="列入速度串接"
-                              />
-                            </div>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="rta-deck-unit"
-                              style={{ padding: 0 }}
-                              onClick={() => (row.result ? setResultSlotId(row.slot.id) : setDetailUnitId(row.unit.id))}
-                              title={row.result ? "查看配符結果" : "查看目前 RTA 配裝"}
-                            >
-                              <MonsterIcon id={row.monster.id} size={28} />
-                              <span className="col" style={{ gap: 0, alignItems: "flex-start" }}>
-                                <b style={{ fontSize: 12.5 }}>{labelOf(row.unit)}</b>
-                                <span className="tiny dim">
-                                  {ELEMENTS[row.monster.el as 1]?.name} · {row.unit.stars}★ Lv.{row.unit.level}
-                                </span>
-                              </span>
-                            </button>
-                          </td>
-                          <td><span className="chip muted">{TEAM_ROLE_LABELS[row.slot.role]}</span></td>
-                          <td className="num">
-                            <span className="mono gold">{spd}</span>
-                            {spd > 0 && <TickBadge spd={spd} rta />}
-                          </td>
-                          <td className="num mono">{fmt(row.stats?.hp ?? 0)}</td>
-                          <td className="num mono">{fmt(row.stats?.atk ?? 0)}</td>
-                          <td className="num mono">{fmt(row.stats?.def ?? 0)}</td>
-                          <td className="num mono">{fmt(row.ehp)}</td>
-                          <td className="num mono">{Math.round(row.stats?.cr ?? 0)}%</td>
-                          <td className="num mono">{Math.round(row.stats?.cd ?? 0)}%</td>
-                          <td className="num mono">{Math.round(row.stats?.res ?? 0)}%</td>
-                          <td className="num mono">{Math.round(row.stats?.acc ?? 0)}%</td>
-                          <td style={{ maxWidth: 210, overflow: "hidden", textOverflow: "ellipsis" }} title={setText}>
-                            <span className="tiny">{setText}</span>
-                          </td>
-                          <td className="num mono">
-                            {row.result ? `${Math.round(row.result.eff * 10) / 10}%` : "—"}
-                          </td>
-                          <td className="num mono">{row.result ? Math.round(row.result.score * 10) / 10 : "—"}</td>
-                          <td className="tiny" style={{ maxWidth: 220 }}>
-                            {row.result ? (
-                              row.result.notes.length > 0 ? (
-                                <span style={{ color: "var(--gold)" }} title={row.result.notes.join(" ")}>
-                                  ⚠ {row.result.notes[0]}
+                            </th>
+                          );
+                        })}
+                        <th rowSpan={2} style={{ width: 64 }}>速度差</th>
+                      </tr>
+                      <tr>
+                        {comboSlots.flatMap((slot) =>
+                          ["速度", "HP", "ATK", "DEF", "暴率", "效率"].map((label) => (
+                            <th key={`${slot.id}:${label}`} className="num rta-combo-sub">{label}</th>
+                          )),
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comboPageRows.map(({ plan, cells }, rowIdx) => {
+                        const selected = activeCombo?.index === plan.index;
+                        return (
+                          <tr
+                            key={plan.index}
+                            className={selected ? "is-active" : undefined}
+                            style={{ cursor: "pointer" }}
+                            onClick={() => applyCombo(plan)}
+                            title="點擊套用這一組"
+                          >
+                            <td className="num">
+                              <b>{comboPageStart + rowIdx + 1}</b>
+                              {selected && <span className="tiny gold"> ●</span>}
+                            </td>
+                            <td className="num mono">{plan.score || "—"}</td>
+                            {cells.flatMap((cell) => {
+                              const m = cell.member;
+                              if (!m) {
+                                return ["—", "—", "—", "—", "—", "—"].map((v, k) => (
+                                  <td key={`${cell.slot.id}:${k}`} className="num dim">{v}</td>
+                                ));
+                              }
+                              return [
+                                <td key={`${cell.slot.id}:spd`} className="num mono">
+                                  <b className="gold">{Math.round(m.stats.spd)}</b>
+                                </td>,
+                                <td key={`${cell.slot.id}:hp`} className="num mono">{fmt(m.stats.hp)}</td>,
+                                <td key={`${cell.slot.id}:atk`} className="num mono">{fmt(m.stats.atk)}</td>,
+                                <td key={`${cell.slot.id}:def`} className="num mono">{fmt(m.stats.def)}</td>,
+                                <td key={`${cell.slot.id}:cr`} className="num mono">{Math.round(m.stats.cr)}%</td>,
+                                <td key={`${cell.slot.id}:eff`} className="num mono">{Math.round(m.eff * 10) / 10}%</td>,
+                              ];
+                            })}
+                            <td className="tiny">
+                              {plan.gaps.length === 0 ? (
+                                <span className="dim">—</span>
+                              ) : plan.gapsOk ? (
+                                <span style={{ color: "var(--green)" }}>
+                                  ✓ {plan.gaps.map((g) => g.actual).join("/")}
                                 </span>
                               ) : (
-                                <span style={{ color: "var(--green)" }}>✓</span>
-                              )
-                            ) : (
-                              <span className="dim">目前 RTA 配裝</span>
-                            )}
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              onClick={() => (row.result ? setResultSlotId(row.slot.id) : setDetailUnitId(row.unit.id))}
-                            >
-                              {row.result ? "配裝" : "查看"}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                <span style={{ color: "var(--gold)" }} title={plan.notes.join(" ")}>
+                                  ⚠ {plan.gaps.map((g) => g.actual).join("/")}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="tiny dim" style={{ marginTop: 5 }}>
+                  點表格列會把整組符文套用到下方的配裝格（只影響本頁模擬，不會改寫遊戲存檔）。
+                  排序目前用「{COMBO_SORTS.find((s) => s.key === comboSort)?.label ?? "組合分數"}」；
+                  速度差欄位顯示每隻與前一隻的實際速度差。
+                </div>
+              </>
             )}
           </div>
 
@@ -1627,6 +1688,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       {" · "}
                       主屬 {[2, 4, 6].map((n) => (deckSlotMains(slot)[n]?.map((v) => RTA_MAIN_OPTIONS[n as 2 | 4 | 6].find((o) => o.v === v)?.label ?? "?").join(" / ") ?? "不限")).join(" · ")}
                       {Object.keys(slot.min).length > 0 && ` · 下限 ${Object.entries(slot.min).map(([k, v]) => `${MIN_LABEL[k as StatKey]} ${v}`).join("、")}`}
+                      {slot.focus.length > 0 && ` · 焦點 ${slot.focus.map((f) => MIN_LABEL[f.key]).join("/")}`}
+                      {slot.priority > 0 && ` · 優先 ${slot.priority}`}
                     </span>
 
                     <span className="rta-deck-speed">
@@ -1685,11 +1748,33 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                           <NumberInput className="input mono" min={1} max={10} value={slot.weight} onChange={(v) => updateSlot(slot.id, { weight: v })} />
                         </div>
                         <div className="field">
+                          <label>配符優先次序</label>
+                          <NumberInput
+                            className="input mono"
+                            min={0}
+                            max={30}
+                            value={slot.priority}
+                            onChange={(v) => updateSlot(slot.id, { priority: Math.max(0, Math.min(30, v)) })}
+                            title="1 = 最優先；同時配多隻時，搶同一顆符文會先給優先次序前面的魔靈。0 = 未指定"
+                          />
+                        </div>
+                        <div className="field">
                           <label>與前一隻速度差</label>
                           <div style={{ position: "relative" }}>
                             <NumberInput className="input mono" min={0} max={999} value={slot.gap} onChange={(v) => updateSlot(slot.id, { gap: v })} style={{ paddingRight: 26 }} />
                             <span style={{ position: "absolute", right: 9, top: 9, fontSize: 11, color: "var(--muted-2)" }}>速</span>
                           </div>
+                        </div>
+                      </div>
+
+                      <div className="rta-deck-block">
+                        <FocusEditor
+                          value={slot.focus}
+                          orderable
+                          onChange={(focus) => updateSlot(slot.id, { focus })}
+                        />
+                        <div className="tiny dim" style={{ marginTop: 4 }}>
+                          每個符文位置只會從最符合焦點的 15 顆符文裡挑；優先次序 1 的屬性最重要（速度放 1 就會先挑最快）。
                         </div>
                       </div>
 
