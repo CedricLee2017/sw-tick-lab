@@ -97,6 +97,25 @@ const LADDER: { useMains: boolean; relaxSub: boolean; noSets: boolean; note: str
 const SPEED_BAND_STEP = 8;
 const SPEED_BANDS = 6;
 
+const STAT_LABEL: Partial<Record<StatKey, string>> = {
+  hp: "體力",
+  atk: "攻擊",
+  def: "防禦",
+  spd: "速度",
+  cr: "暴率",
+  cd: "暴傷",
+  res: "抵抗",
+  acc: "命中",
+};
+
+/** 失敗訊息用：這隻目前設定的數值下限 */
+function minHintOf(member: RtaDeckPlanMember): string {
+  const parts = Object.entries(member.min ?? {})
+    .filter(([, v]) => typeof v === "number" && v > 0)
+    .map(([k, v]) => `${STAT_LABEL[k as StatKey] ?? k} ${v}`);
+  return parts.length > 0 ? `目前的下限：${parts.join("、")}；` : "";
+}
+
 interface SearchResult {
   builds: TopBuild[];
   nodes: number;
@@ -190,8 +209,9 @@ function searchCandidates(
   let note: string | null = null;
 
   for (const [stepIndex, step] of LADDER.entries()) {
-    // 使用者原本就沒有限制主屬性時，不必重複跑「不限主屬性」那一階
-    if (!step.useMains && !Object.keys(member.mains ?? {}).length) continue;
+    // 使用者原本就沒有限制主屬性時，只需跳過「不限主屬性」那一階；
+    // 後面放寬套裝的階仍要跑，否則會出現「配不出來」但其實換套裝就有的假失敗。
+    if (!step.useMains && !Object.keys(member.mains ?? {}).length && !step.relaxSub && !step.noSets) continue;
     const useMains = opts.mains ?? (step.useMains ? member.mains : {});
     const res = optimize({
       base: member.base,
@@ -271,6 +291,11 @@ export function planRtaCombos(
 
   const maxPlans = Math.max(1, Math.min(200, Math.round(req.maxPlans || 60)));
   const topK = Math.max(4, Math.min(120, Math.round(req.topK || 24)));
+  /** 候選數至少要夠表格顯示：1 隻時等於組合數，多隻時約一半 */
+  const searchTopK = Math.min(
+    120,
+    Math.max(topK, req.members.length === 1 ? maxPlans : Math.ceil(maxPlans / 2)),
+  );
   const notes: string[] = [];
   let nodes = 0;
   let truncated = false;
@@ -297,7 +322,7 @@ export function planRtaCombos(
   for (const member of ordered) {
     onProgress?.({ index: done, total: ordered.length, slotId: member.slotId, label: `${member.label}（候選）` });
     done++;
-    const first = searchCandidates(req, member, [], topK);
+    const first = searchCandidates(req, member, [], searchTopK);
     nodes += first.nodes;
     truncated = truncated || first.truncated;
     if (first.note) notes.push(`${member.label}：找不到原本的條件，已改為${first.note}。`);
@@ -306,7 +331,7 @@ export function planRtaCombos(
         ok: false,
         slotId: member.slotId,
         label: member.label,
-        error: `無法為「${member.label}」找到符合條件的配裝，即使不限套裝與主屬性也一樣。請放寬數值下限 / 速度差，或確認符文庫每個位置都有足夠符文。`,
+        error: `無法為「${member.label}」找到符合條件的配裝，即使不限套裝與主屬性也一樣。${minHintOf(member)}請放寬數值下限 / 速度差，或確認符文庫每個位置都有足夠符文。`,
       };
     }
     baseLists.push(first.builds);
@@ -326,7 +351,7 @@ export function planRtaCombos(
     for (let b = 1; b <= SPEED_BANDS; b++) {
       const cap = ownMax - step * b;
       if (cap <= 0) break;
-      const r = searchCandidates(req, member, [], Math.max(4, Math.round(topK / 3)), { maxSpd: cap });
+      const r = searchCandidates(req, member, [], Math.max(4, Math.round(searchTopK / 3)), { maxSpd: cap });
       nodes += r.nodes;
       truncated = truncated || r.truncated;
       if (r.builds.length > 0) bands[i] = dedupeBuilds([...bands[i], ...r.builds]);
@@ -344,7 +369,7 @@ export function planRtaCombos(
     if (extra.size === 0) continue;
     onProgress?.({ index: done, total: ordered.length, slotId: ordered[i].slotId, label: `${ordered[i].label}（替代）` });
     done++;
-    const r = searchCandidates(req, ordered[i], [...extra], Math.max(4, Math.round(topK / 2)));
+    const r = searchCandidates(req, ordered[i], [...extra], Math.max(4, Math.round(searchTopK / 2)));
     nodes += r.nodes;
     truncated = truncated || r.truncated;
     if (r.builds.length > 0) bands[i] = dedupeBuilds([...bands[i], ...r.builds]);
@@ -475,7 +500,7 @@ export function planRtaCombos(
       for (let attempt = 0; next.length === 0 && attempt < 3; attempt++) {
         const baseState = states[0];
         if (!baseState) break;
-        const r = searchCandidates(req, member, [...baseState.used], Math.max(8, topK));
+        const r = searchCandidates(req, member, [...baseState.used], Math.max(8, searchTopK));
         nodes += r.nodes;
         truncated = truncated || r.truncated;
         const key0 = new Set(cands[mi].map((c) => c.build.runeIds.join(",")));
@@ -497,7 +522,7 @@ export function planRtaCombos(
           member.speedChain && chain.indexOf(member) > 0
             ? `「${member.label}」需要和前一位差 ${member.gap} 速（${req.gapMode === "exact" ? "剛好" : "至少"}），目前找不到符合的候選。`
             : `「${member.label}」找不到不重複的可用符文。`;
-        return { states: [], error: `${gapNote}請放寬速度差 / 數值下限、增加候選數，或先排除部分符文。` };
+        return { states: [], error: `${gapNote}${minHintOf(member)}請放寬速度差 / 數值下限、增加候選數，或先排除部分符文。` };
       }
       next.sort((a, b) => cmpState(b, a));
       states = next.slice(0, width);
@@ -518,10 +543,12 @@ export function planRtaCombos(
   // 以最高優先魔靈的不同候選為起點，各跑一次 Beam，讓表格能列出
   // 「同一隻換掉關鍵符文、其他隻跟著重配」的組合，而不是只有單一最佳解。
   const pool: State[] = [...primary.states];
-  const anchorCandidates = cands[anchorMi]
-    .slice()
-    .sort((a, b) => b.norm - a.norm || b.value - a.value)
-    .slice(0, ordered.length <= 5 ? 16 : 6);
+  const anchorCandidates = ordered.length === 1
+    ? []
+    : cands[anchorMi]
+        .slice()
+        .sort((a, b) => b.norm - a.norm || b.value - a.value)
+        .slice(0, ordered.length <= 5 ? 24 : 8);
   for (const anchor of anchorCandidates) {
     const run = runBeam(anchor);
     if (run.states.length > 0) pool.push(...run.states.slice(0, Math.max(4, Math.ceil(maxPlans / 4))));
@@ -606,7 +633,20 @@ export function planRtaCombos(
     };
   };
 
-  const plans = picked.map(planOf);
+  const plans = ordered.length === 1
+    ? [...cands[0]]
+        .sort((a, b) => b.norm - a.norm || b.value - a.value || b.build.eff - a.build.eff)
+        .slice(0, maxPlans)
+        .map<State>((c) => ({
+          picks: [c],
+          used: new Set(c.build.runeIds),
+          keys: [c.norm],
+          chainSpd: [Math.round(c.build.stats.spd)],
+          total: c.contribution,
+          eff: c.build.eff,
+        }))
+        .map(planOf)
+    : picked.map(planOf);
 
   return {
     ok: true,

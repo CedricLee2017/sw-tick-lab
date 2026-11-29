@@ -228,8 +228,9 @@ export function planRtaDeck(
     let lastCandidates: number[] = [];
 
     for (const [stepIndex, step] of LADDER.entries()) {
-      // 使用者原本就沒有限制主屬性時，不必重複跑「不限主屬性」那一階
-      if (!step.useMains && !Object.keys(member.mains ?? {}).length) continue;
+      // 使用者原本就沒有限制主屬性時，只需跳過「不限主屬性」那一階；
+      // 後面放寬套裝的階仍要跑，否則會出現「配不出來」但其實換套裝就有的假失敗。
+      if (!step.useMains && !Object.keys(member.mains ?? {}).length && !step.relaxSub && !step.noSets) continue;
       const res = optimize({
         base: member.base,
         runes: req.runes,

@@ -2836,6 +2836,19 @@ check("RTA 組合：優先次序高的魔靈會先拿到最高速符文（焦點
   }
 });
 
+check("RTA 組合：只配 1 隻時也會列出多組候選配裝", () => {
+  const base = rtaComboReq();
+  const out = planRtaCombos({ ...base, members: [base.members[0]] });
+  assert.equal(out.ok, true, out.ok ? "" : out.error);
+  assert.ok(out.plans.length > 1, `1 隻時應列出多組（實際 ${out.plans.length}）`);
+  for (const plan of out.plans) {
+    assert.equal(plan.members.length, 1);
+    assert.equal(plan.members[0].runeIds.length, 6);
+  }
+  const keys = new Set(out.plans.map((p) => p.members[0].runeIds.join(",")));
+  assert.equal(keys.size, out.plans.length, "每組配裝都不同");
+});
+
 check("RTA 組合：剛好差 N 速找不到時會回報可行的錯誤訊息", () => {
   const out = planRtaCombos(
     rtaComboReq({ gapMode: "exact", members: rtaComboReq().members.map((m, i) => ({ ...m, gap: i === 0 ? 0 : 999 })) }),

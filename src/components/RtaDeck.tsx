@@ -734,6 +734,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       }
       if ("plans" in out) {
         const plans = out.plans;
+        if (plans.length === 0) {
+          setError("這次沒有產生任何組合。請確認配裝格已選魔靈，或把數值下限 / 速度差放寬後再試。");
+          return;
+        }
         setCombos(plans);
         setComboIndex(0);
         setComboPage(0);
@@ -742,6 +746,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(first) }, updatedAt: Date.now() }));
         }
         if (out.notes.length > 0) notify(out.notes.join(" "));
+        if (out.truncated) notify("搜尋達到節點上限，結果可能不是最佳；可改用「完整」預算或減少組合數。");
         notify(
           `RTA 配符完成：${plans.length} 組組合（${members.length} 隻，${Math.round(out.ms / 100) / 10} 秒）`,
         );
