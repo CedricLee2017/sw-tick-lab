@@ -344,6 +344,22 @@ let librarySyncPromise: Promise<LibrarySyncResult> | null = null;
 /** 儲存庫上傳依序執行，確保刪除 / 修改一定先送到雲端再拉取 */
 let libraryPushChain: Promise<void> = Promise.resolve();
 
+/**
+ * 把變更後的存檔寫回目前的存檔 key（多存檔架構），並同步更新存檔清單。
+ * 同時寫一份舊的單一存檔 key，讓舊版流程仍可讀到。
+ */
+function persistAccount(next: Account): void {
+  const state = useStore.getState();
+  const id = state.currentSaveId;
+  if (id) {
+    void set(saveKey(id), next);
+    const saves = state.saves.map((s) => (s.id === id ? savedMeta(id, next) : s));
+    useStore.setState({ saves });
+    void set(SAVES_KEY, saves);
+  }
+  void set(ACCOUNT_KEY, next);
+}
+
 export const useStore = create<Store>((setState, getState) => ({
   ready: false,
   account: null,
@@ -741,7 +757,7 @@ export const useStore = create<Store>((setState, getState) => ({
 
     const next: Account = { ...account, units, runes: [...runeById.values()] };
     setState({ account: next, runeMap: new Map(next.runes.map((r) => [r.id, r])) });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     return chosen.length;
   },
 
@@ -776,7 +792,7 @@ export const useStore = create<Store>((setState, getState) => ({
       },
     };
     setState({ account: next });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     return chosen.length;
   },
 
@@ -829,7 +845,7 @@ export const useStore = create<Store>((setState, getState) => ({
 
     const next: Account = { ...account, units, runes: [...runeById.values()] };
     setState({ account: next, runeMap: new Map(next.runes.map((r) => [r.id, r])) });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     return chosen.size;
   },
 
@@ -857,7 +873,7 @@ export const useStore = create<Store>((setState, getState) => ({
     };
     const next: Account = { ...account, units: [...account.units, unit] };
     setState({ account: next });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     getState().notify(`已新增 ${displayName}（自訂魔靈）`);
     return id;
   },
@@ -874,7 +890,7 @@ export const useStore = create<Store>((setState, getState) => ({
     const units = account.units.map((u) => (u.id === unitId ? { ...u, name: nextName } : u));
     const next: Account = { ...account, units };
     setState({ account: next });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     getState().notify(nextName ? `已將魔靈改名為 ${nextName}` : `已還原名稱為 ${monsterLabel(unit.master)}`);
     return true;
   },
@@ -895,7 +911,7 @@ export const useStore = create<Store>((setState, getState) => ({
       runes: [...runeById.values()],
     };
     setState({ account: next, runeMap: new Map(next.runes.map((r) => [r.id, r])) });
-    void set(ACCOUNT_KEY, next);
+    persistAccount(next);
     getState().notify(`已移除自訂魔靈 ${unitLabel(unit)}`);
     return true;
   },

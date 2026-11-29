@@ -1994,6 +1994,46 @@ p { margin: 0; }
 .rta-pool-item.leader { border-color: rgba(242, 198, 92, .6); background: rgba(242, 198, 92, .06); }
 .rta-pool-item.no-lead { opacity: .58; }
 .rta-pool-item.no-lead:hover { opacity: 1; }
+/* 複數排除：可多選魔靈，再一次排除牠們目前裝備的符文 */
+.rta-pool-item.picking { cursor: pointer; }
+.rta-pool-item.picking .rta-pool-open { cursor: pointer; }
+.rta-pool-item.picked {
+  border-color: var(--gold);
+  background: rgba(242, 198, 92, .1);
+  box-shadow: 0 0 0 1px rgba(242, 198, 92, .35) inset;
+}
+.rta-pool-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, .28);
+  background: rgba(0, 0, 0, .35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #0b0f18;
+  font-size: 10px;
+  z-index: 2;
+}
+.rta-pool-check.on {
+  border-color: var(--gold);
+  background: var(--gold);
+}
+.rta-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(242, 198, 92, .35);
+  border-radius: 10px;
+  background: rgba(242, 198, 92, .07);
+}
+.rta-bulk-bar .tiny.dim { flex: 1 1 100%; }
 .rta-pool-open {
   width: 100%;
   border: 0;

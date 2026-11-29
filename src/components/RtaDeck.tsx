@@ -372,6 +372,40 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
 
   /** RTA 目前配裝（點開魔靈看符文 / 神器） */
   const [detailUnitId, setDetailUnitId] = useState<number | null>(null);
+  /** 複數排除：開啟後點魔靈圖示是多選，再一次排除牠們目前裝備的符文 */
+  const [bulkExclude, setBulkExclude] = useState(false);
+  const [bulkPicked, setBulkPicked] = useState<Set<number>>(() => new Set());
+
+  /** 這隻目前裝備的符文：RTA 配裝優先，沒有 RTA 配裝才用一般配裝 */
+  const equippedRunesOf = (unitId: number): number[] => {
+    const rta = account?.rta?.loadouts?.[unitId]?.runes ?? [];
+    if (rta.length > 0) return rta;
+    return unitMap.get(unitId)?.runes ?? [];
+  };
+
+  const toggleBulkPick = (unitId: number) => {
+    setBulkPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(unitId)) next.delete(unitId);
+      else next.add(unitId);
+      return next;
+    });
+  };
+
+  const excludePickedRunes = () => {
+    const ids = new Set<number>();
+    let hit = 0;
+    for (const unitId of bulkPicked) {
+      const runes = equippedRunesOf(unitId).filter((id) => runeMap.has(id));
+      if (runes.length > 0) hit++;
+      for (const id of runes) ids.add(id);
+    }
+    if (ids.size === 0) return notify("所選魔靈目前沒有可排除的符文", "err");
+    setRuneFlag("excluded", [...ids], true);
+    notify(`已排除 ${hit} 隻魔靈身上的 ${ids.size} 顆符文，之後配符不會使用`);
+    setBulkPicked(new Set());
+    setBulkExclude(false);
+  };
   const detail = useMemo(() => {
     if (!account || detailUnitId == null) return null;
     const unit = unitMap.get(detailUnitId);
@@ -1206,6 +1240,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             <div className="card-sub">
               最多選 {RTA_POOL_MAX} 隻常用魔靈，依戰鬥速度由快到慢排序（基礎＋符文附加＋速度建築＋速度隊長）。
               下方速度可直接修改；手動修改後會多顯示反推的對應面板速度。點小圖示可看目前的 RTA 符文與神器配置，按右上角 ＋ 加入配裝格。
+              按「複數排除」可以一次點選多隻魔靈，把她們目前裝備的符文一次排除（配符時不會再用）。
               遊戲中的最愛移除後，可按「一鍵清除」同步移除已不在最愛的魔靈。
             </div>
           </div>
@@ -1225,12 +1260,56 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 <Trash2 size={12} /> 一鍵清除（{stalePoolIds.length}）
               </button>
             )}
+            <button
+              type="button"
+              className={`btn btn-sm ${bulkExclude ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => {
+                setBulkExclude((v) => !v);
+                setBulkPicked(new Set());
+              }}
+              title="開啟後可一次點選多隻魔靈，再把她們目前 RTA 配裝（沒有 RTA 就用一般配裝）的符文一次排除"
+            >
+              <Check size={12} /> {bulkExclude ? "結束複數排除" : "複數排除"}
+            </button>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => setPoolPicker(true)}>
               <Search size={12} /> 選擇魔靈
             </button>
           </div>
         </div>
         <div className="card-pad">
+          {bulkExclude && (
+            <div className="rta-bulk-bar">
+              <span className="tiny">
+                複數排除：已選 <b className="gold">{bulkPicked.size}</b> 隻魔靈
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setBulkPicked(new Set(poolRows.map((r) => r.unit.id)))}
+              >
+                全選
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={bulkPicked.size === 0}
+                onClick={() => setBulkPicked(new Set())}
+              >
+                清除選取
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={bulkPicked.size === 0}
+                onClick={excludePickedRunes}
+              >
+                <Trash2 size={12} /> 排除所選的符文
+              </button>
+              <span className="tiny dim">
+                點魔靈圖示可多選；排除的是目前 RTA 配裝的符文（沒有 RTA 配裝時用一般配裝），配符時不會再選到。
+              </span>
+            </div>
+          )}
           {poolRows.length === 0 ? (
             <div className="empty" style={{ padding: "22px 16px" }}>
               常用魔靈池是空的。可以按「加入 RTA 最愛」或「選擇魔靈」開始。
@@ -1241,13 +1320,28 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 const used = deck.slots.some((s) => s.unitId === row.unit.id);
                 const isLeader = activeLeaderUnitId === row.unit.id;
                 const noLead = deck.leaderOn && row.leaderPct === 0;
+                const picked = bulkPicked.has(row.unit.id);
                 return (
                   <div
                     key={row.unit.id}
-                    className={`rta-pool-item ${used ? "used" : ""} ${isLeader ? "leader" : ""} ${noLead ? "no-lead" : ""}`}
-                    title={`${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 符文 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）`}
+                    className={`rta-pool-item ${used ? "used" : ""} ${isLeader ? "leader" : ""} ${noLead ? "no-lead" : ""} ${bulkExclude ? "picking" : ""} ${picked ? "picked" : ""}`}
+                    title={
+                      bulkExclude
+                        ? `${unitLabel(row.unit)}：${picked ? "已選取，再點一次取消" : "點擊選取"}`
+                        : `${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 符文 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）`
+                    }
                   >
-                    <button type="button" className="rta-pool-open" onClick={() => setDetailUnitId(row.unit.id)}>
+                    <button
+                      type="button"
+                      className="rta-pool-open"
+                      onClick={() => (bulkExclude ? toggleBulkPick(row.unit.id) : setDetailUnitId(row.unit.id))}
+                      title={bulkExclude ? "選取 / 取消選取這隻魔靈" : "看目前的 RTA 符文與神器配置"}
+                    >
+                      {bulkExclude && (
+                        <span className={`rta-pool-check ${picked ? "on" : ""}`}>
+                          {picked ? <Check size={10} /> : null}
+                        </span>
+                      )}
                       <MonsterIcon id={row.monster.id} size={42} />
                       <span className="rta-pool-name">
                         {isLeader && <Crown size={9} className="gold" style={{ verticalAlign: -1, marginRight: 2 }} />}
