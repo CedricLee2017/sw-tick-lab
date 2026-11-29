@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Crown,
   GripVertical,
+  ListOrdered,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -89,6 +90,36 @@ const BUDGETS = {
   full: { label: "完整", pool: 12, topK: 8, nodes: 3_000_000 },
 } as const;
 type BudgetKey = keyof typeof BUDGETS;
+
+/** 配符結果表格的排序欄位（與配符頁的排序選項一致，另加「手動順序」） */
+type RtaTableSort =
+  | "manual"
+  | "spd"
+  | "hp"
+  | "def"
+  | "atk"
+  | "ehp"
+  | "cr"
+  | "cd"
+  | "res"
+  | "acc"
+  | "eff"
+  | "score";
+
+const RTA_TABLE_SORTS: { key: RtaTableSort; label: string }[] = [
+  { key: "manual", label: "手動順序" },
+  { key: "spd", label: "速度" },
+  { key: "hp", label: "體力" },
+  { key: "def", label: "防禦" },
+  { key: "atk", label: "攻擊" },
+  { key: "ehp", label: "有效體力 EHP" },
+  { key: "cr", label: "暴擊率" },
+  { key: "cd", label: "暴擊傷害" },
+  { key: "res", label: "效果抵抗" },
+  { key: "acc", label: "效果命中" },
+  { key: "eff", label: "符文效率" },
+  { key: "score", label: "面板評分" },
+];
 
 const setsOf = (runes: Rune[]) => {
   const counts: Record<number, number> = {};
@@ -302,6 +333,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const [resultSlotId, setResultSlotId] = useState<string | null>(null);
   const [budgetKey, setBudgetKey] = useState<BudgetKey>("standard");
   const budget = BUDGETS[budgetKey];
+  /** 配符結果表格：排序方式；manual = 依下方手動順序 */
+  const [tableSort, setTableSort] = useState<RtaTableSort>("manual");
+  const [tableSortDir, setTableSortDir] = useState<"desc" | "asc">("desc");
   /** 戰鬥速度面板要顯示目前 RTA 配裝，還是上次配符結果 */
   const [speedSource, setSpeedSource] = useState<SpeedSource>("current");
   /** RTA Deck 的分頁：自己的配裝 / SWC 支援魔靈樣本 */
@@ -509,6 +543,39 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const rest = deck.slots.filter((s) => s.unitId == null).map((s) => s.id);
     update((prev) => ({ ...prev, speedOrder: [...sorted.map((s) => s.id), ...rest] }));
     notify("已依目前速度重新排序");
+  };
+
+  /** 只移動「有選魔靈」的格子，避免和空白格混在一起 */
+  const moveConfiguredSlot = (id: string, delta: number) => {
+    update((prev) => {
+      const configured = orderedSlots(prev).filter((s) => s.unitId != null);
+      const at = configured.findIndex((s) => s.id === id);
+      const to = Math.max(0, Math.min(configured.length - 1, at + delta));
+      if (at < 0 || at === to) return prev;
+      const next = [...configured];
+      const [moved] = next.splice(at, 1);
+      next.splice(to, 0, moved);
+      const used = new Set(next.map((s) => s.id));
+      const rest = prev.slots.filter((s) => !used.has(s.id)).map((s) => s.id);
+      return { ...prev, speedOrder: [...next.map((s) => s.id), ...rest] };
+    });
+  };
+
+  /** 直接指定位置（1 起算）；超出範圍會夾在頭尾 */
+  const setConfiguredSlotPosition = (id: string, position: number) => {
+    const target = Math.max(1, Math.round(position || 1)) - 1;
+    update((prev) => {
+      const configured = orderedSlots(prev).filter((s) => s.unitId != null);
+      const at = configured.findIndex((s) => s.id === id);
+      const to = Math.max(0, Math.min(configured.length - 1, target));
+      if (at < 0 || at === to) return prev;
+      const next = [...configured];
+      const [moved] = next.splice(at, 1);
+      next.splice(to, 0, moved);
+      const used = new Set(next.map((s) => s.id));
+      const rest = prev.slots.filter((s) => !used.has(s.id)).map((s) => s.id);
+      return { ...prev, speedOrder: [...next.map((s) => s.id), ...rest] };
+    });
   };
 
   /** 進行中的配符 */
@@ -757,6 +824,59 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       );
     });
   const manualSpeedCount = poolRows.filter((row) => row.adjust !== 0).length;
+
+  /** 配符結果表格：依手動順序（speedOrder）列出所有已選魔靈 */
+  const tableSlots = orderedSlots(deck).filter((slot) => slot.unitId != null);
+  const tableRows = tableSlots.flatMap((slot, index) => {
+    const unit = unitOf(slot.unitId);
+    const monster = monsterOfUnit(unit);
+    if (!unit || !monster) return [];
+    const result = deck.results[slot.id];
+    const speed = rtaSpeedOf(slot);
+    const view = account ? rtaView(account, unit, monster, leaderPctFor(monster), grind) : null;
+    const stats = result?.stats ?? view?.stats;
+    const ehp = result?.ehp ?? stats?.ehp ?? 0;
+    const runes = result
+      ? result.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r)
+      : view?.runes ?? [];
+    return [
+      {
+        slot,
+        unit,
+        monster,
+        result,
+        speed,
+        stats,
+        ehp,
+        runes,
+        sets: setsOf(runes),
+        order: index + 1,
+      },
+    ];
+  });
+
+  const tableRowsShown = [...tableRows];
+  if (tableSort !== "manual") {
+    const valueOf = (row: (typeof tableRows)[number]) => {
+      switch (tableSort) {
+        case "spd": return row.speed?.battleSpd ?? row.stats?.spd ?? 0;
+        case "hp": return row.stats?.hp ?? 0;
+        case "atk": return row.stats?.atk ?? 0;
+        case "def": return row.stats?.def ?? 0;
+        case "ehp": return row.ehp;
+        case "cr": return row.stats?.cr ?? 0;
+        case "cd": return row.stats?.cd ?? 0;
+        case "res": return row.stats?.res ?? 0;
+        case "acc": return row.stats?.acc ?? 0;
+        case "eff": return row.result?.eff ?? 0;
+        case "score": return row.result?.score ?? 0;
+        default: return 0;
+      }
+    };
+    tableRowsShown.sort((a, b) =>
+      tableSortDir === "desc" ? valueOf(b) - valueOf(a) : valueOf(a) - valueOf(b),
+    );
+  }
 
   const leaderDesc =
     !deck.leaderOn
@@ -1171,6 +1291,202 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               )}
             </div>
           )}
+
+          {/* 配符結果表格：可手動排順序 */}
+          <div className="card-pad" style={{ borderTop: "1px solid var(--line-soft)" }}>
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <div>
+                <div className="card-title" style={{ fontSize: 13 }}>
+                  <ListOrdered size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+                  配符結果表格
+                  <span className="dim tiny" style={{ fontWeight: 400 }}>
+                    {" "}· {tableRows.length} 隻
+                  </span>
+                </div>
+                <div className="tiny dim">
+                  手動順序會套用到速度串接；可用 ↑↓ 或直接輸入位置。{tableSort !== "manual" && "目前依數值排序，切回「手動順序」才能調整。"}
+                </div>
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <span className="tiny dim">排序</span>
+                <select
+                  className="select"
+                  style={{ width: 150 }}
+                  value={tableSort}
+                  onChange={(e) => {
+                    setTableSort(e.target.value as RtaTableSort);
+                    setTableSortDir("desc");
+                  }}
+                >
+                  {RTA_TABLE_SORTS.map((s) => (
+                    <option key={s.key} value={s.key}>{s.label}</option>
+                  ))}
+                </select>
+                {tableSort !== "manual" && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setTableSortDir((d) => (d === "desc" ? "asc" : "desc"))}
+                    title="切換排序方向"
+                  >
+                    {tableSortDir === "desc" ? "↓ 高到低" : "↑ 低到高"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={orderByCurrentSpeed}
+                  disabled={tableRows.length === 0}
+                  title="依目前／配符後速度由快到慢重排"
+                >
+                  <RefreshCw size={11} /> 依速度重排
+                </button>
+              </div>
+            </div>
+
+            {tableRows.length === 0 ? (
+              <div className="empty tiny" style={{ padding: "18px 0" }}>
+                還沒有加入配裝格的魔靈。
+              </div>
+            ) : (
+              <div className="table-scroll" style={{ marginTop: 8 }}>
+                <table className="table rta-result-table" style={{ minWidth: 1320 }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 96 }}>順序</th>
+                      <th>魔靈</th>
+                      <th>定位</th>
+                      <th className="num">速度</th>
+                      <th className="num">HP</th>
+                      <th className="num">ATK</th>
+                      <th className="num">DEF</th>
+                      <th className="num">EHP</th>
+                      <th className="num">暴率</th>
+                      <th className="num">暴傷</th>
+                      <th className="num">抵抗</th>
+                      <th className="num">命中</th>
+                      <th>套裝</th>
+                      <th className="num">效率</th>
+                      <th className="num">評分</th>
+                      <th>備註</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableRowsShown.map((row, index) => {
+                      const spd = row.speed?.battleSpd ?? row.stats?.spd ?? 0;
+                      const setText = Object.keys(row.sets).length > 0 ? setSummary(row.sets) : "—";
+                      return (
+                        <tr key={row.slot.id}>
+                          <td>
+                            <div className="rta-result-order">
+                              <NumberInput
+                                className="input mono"
+                                min={1}
+                                max={Math.max(1, tableRows.length)}
+                                value={row.order}
+                                onChange={(v) => setConfiguredSlotPosition(row.slot.id, v)}
+                                disabled={tableSort !== "manual"}
+                                style={{ width: 46, padding: "3px 5px", textAlign: "center" }}
+                                title="手動順序（1 = 最前）"
+                              />
+                              <span className="order-stepper-btns">
+                                <button
+                                  type="button"
+                                  className="order-step"
+                                  aria-label="往前"
+                                  title="往前一位"
+                                  disabled={tableSort !== "manual" || row.order <= 1}
+                                  onClick={() => moveConfiguredSlot(row.slot.id, -1)}
+                                >
+                                  <ArrowUp size={10} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="order-step"
+                                  aria-label="往後"
+                                  title="往後一位"
+                                  disabled={tableSort !== "manual" || row.order >= tableRows.length}
+                                  onClick={() => moveConfiguredSlot(row.slot.id, 1)}
+                                >
+                                  <ArrowDown size={10} />
+                                </button>
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={row.slot.inOrder}
+                                onChange={(e) => updateSlot(row.slot.id, { inOrder: e.target.checked })}
+                                title="列入速度串接"
+                              />
+                            </div>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="rta-deck-unit"
+                              style={{ padding: 0 }}
+                              onClick={() => (row.result ? setResultSlotId(row.slot.id) : setDetailUnitId(row.unit.id))}
+                              title={row.result ? "查看配符結果" : "查看目前 RTA 配裝"}
+                            >
+                              <MonsterIcon id={row.monster.id} size={28} />
+                              <span className="col" style={{ gap: 0, alignItems: "flex-start" }}>
+                                <b style={{ fontSize: 12.5 }}>{labelOf(row.unit)}</b>
+                                <span className="tiny dim">
+                                  {ELEMENTS[row.monster.el as 1]?.name} · {row.unit.stars}★ Lv.{row.unit.level}
+                                </span>
+                              </span>
+                            </button>
+                          </td>
+                          <td><span className="chip muted">{TEAM_ROLE_LABELS[row.slot.role]}</span></td>
+                          <td className="num">
+                            <span className="mono gold">{spd}</span>
+                            {spd > 0 && <TickBadge spd={spd} rta />}
+                          </td>
+                          <td className="num mono">{fmt(row.stats?.hp ?? 0)}</td>
+                          <td className="num mono">{fmt(row.stats?.atk ?? 0)}</td>
+                          <td className="num mono">{fmt(row.stats?.def ?? 0)}</td>
+                          <td className="num mono">{fmt(row.ehp)}</td>
+                          <td className="num mono">{Math.round(row.stats?.cr ?? 0)}%</td>
+                          <td className="num mono">{Math.round(row.stats?.cd ?? 0)}%</td>
+                          <td className="num mono">{Math.round(row.stats?.res ?? 0)}%</td>
+                          <td className="num mono">{Math.round(row.stats?.acc ?? 0)}%</td>
+                          <td style={{ maxWidth: 210, overflow: "hidden", textOverflow: "ellipsis" }} title={setText}>
+                            <span className="tiny">{setText}</span>
+                          </td>
+                          <td className="num mono">
+                            {row.result ? `${Math.round(row.result.eff * 10) / 10}%` : "—"}
+                          </td>
+                          <td className="num mono">{row.result ? Math.round(row.result.score * 10) / 10 : "—"}</td>
+                          <td className="tiny" style={{ maxWidth: 220 }}>
+                            {row.result ? (
+                              row.result.notes.length > 0 ? (
+                                <span style={{ color: "var(--gold)" }} title={row.result.notes.join(" ")}>
+                                  ⚠ {row.result.notes[0]}
+                                </span>
+                              ) : (
+                                <span style={{ color: "var(--green)" }}>✓</span>
+                              )
+                            ) : (
+                              <span className="dim">目前 RTA 配裝</span>
+                            )}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => (row.result ? setResultSlotId(row.slot.id) : setDetailUnitId(row.unit.id))}
+                            >
+                              {row.result ? "配裝" : "查看"}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
 
           {/* 速度順序 */}
           <div className="rta-speed-box">

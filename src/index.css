@@ -2447,3 +2447,22 @@ p { margin: 0; }
   font-size: 10px;
   font-weight: 700;
 }
+
+/* RTA Deck 配符結果表格 */
+.rta-result-table th,
+.rta-result-table td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.rta-result-table .rta-deck-unit {
+  padding: 0;
+  text-align: left;
+}
+.rta-result-order {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rta-result-order > input[type="checkbox"] {
+  margin-left: 2px;
+}
