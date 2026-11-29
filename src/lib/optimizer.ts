@@ -182,6 +182,16 @@ export interface OptRequest {
   objective?: OptObjective;
   /** objective 為 "skill" 時使用的技能與傷害選項 */
   skillObjective?: SkillObjective;
+  /**
+   * 數值下限 / 上限改用「面板數值」比較（不含建築、Buff、隊長技能）。
+   * RTA Deck 用：速度下限是面板速度，體力等其他下限也是面板值。
+   * 速度順序的戰鬥速度限制請改用 battleMinSpd / battleMaxSpd。
+   */
+  panelLimits?: boolean;
+  /** 額外的戰鬥速度下限（速度順序用，含建築 / 隊長） */
+  battleMinSpd?: number;
+  /** 額外的戰鬥速度上限（速度順序用，含建築 / 隊長） */
+  battleMaxSpd?: number;
 }
 
 export interface Build {
@@ -458,6 +468,9 @@ export function optimize(req: OptRequest): OptResult {
     topK = 0,
     objective = "score",
     skillObjective,
+    panelLimits = false,
+    battleMinSpd,
+    battleMaxSpd,
   } = req;
 
   const INTANGIBLE_ID = 25;
@@ -806,7 +819,7 @@ export function optimize(req: OptRequest): OptResult {
     if (top.length > topLimit) top.pop();
   };
 
-  const optimistic = (depth: number): Stats => {
+  const optimistic = (depth: number, withSkills = true): Stats => {
     const remain = 6 - depth;
     let extraSetSpd = 0;
     for (const s of spdSets) {
@@ -827,7 +840,7 @@ export function optimize(req: OptRequest): OptResult {
       spdSet: acc.spdSet + extraSetSpd,
       sets: acc.sets,
     };
-    return finalizeStats(base, opt, bonus, rta, true);
+    return finalizeStats(base, opt, bonus, rta, withSkills);
   };
 
   const dfs = (depth: number) => {
@@ -842,11 +855,21 @@ export function optimize(req: OptRequest): OptResult {
       const a: StatAccum = { ...acc, sets: { ...acc.sets } };
       // 無形符文由 applySetBonuses 補到缺 1 件的套裝（有指定套裝時優先補在需求上）
       applySetBonuses(a, base, requiredSets);
-      // 面板（不含召喚師技能）用來顯示；篩選條件則比對實戰數值（含一般技能）
+      // 面板（不含召喚師技能）用來顯示；下限 / 上限預設比對實戰數值（含一般技能），
+      // RTA 設定 panelLimits 時則比對面板數值（速度下限 = 面板速度）。
       const stats = finalizeStats(base, a, bonus, rta);
       const battleStats = finalizeStats(base, a, bonus, rta, true);
-      for (const [k, v] of minEntries) if (battleStats[k] < v) return;
-      for (const [k, v] of maxEntries) if (battleStats[k] > v) return;
+      const limitStats = panelLimits ? stats : battleStats;
+      for (const [k, v] of minEntries) {
+        const got = panelLimits && k === "spd" ? (stats.panelSpd ?? stats.spd) : limitStats[k];
+        if (got < v) return;
+      }
+      for (const [k, v] of maxEntries) {
+        const got = panelLimits && k === "spd" ? (stats.panelSpd ?? stats.spd) : limitStats[k];
+        if (got > v) return;
+      }
+      if (battleMinSpd != null && battleStats.spd < battleMinSpd) return;
+      if (battleMaxSpd != null && battleStats.spd > battleMaxSpd) return;
       const ehp = ehpWithSkills(base, a, bonus, bonus.useGuild);
       const ehpGuild = bonus.useGuild ? ehp : ehpWithSkills(base, a, bonus, true);
       const eff = accEff / 6;
@@ -880,10 +903,23 @@ export function optimize(req: OptRequest): OptResult {
 
     // 下限（已達成）與上限（樂觀）
     const optStats = optimistic(depth);
-    for (const [k, v] of minEntries) if (optStats[k] < v) return;
+    const optLimit = panelLimits ? optimistic(depth, false) : optStats;
+    for (const [k, v] of minEntries) {
+      const got = panelLimits && k === "spd" ? (optLimit.panelSpd ?? optLimit.spd) : optLimit[k];
+      if (got < v) return;
+    }
     if (maxEntries.length) {
-      const lowStats = finalizeStats(base, acc, bonus, rta, true);
-      for (const [k, v] of maxEntries) if (lowStats[k] > v) return;
+      const lowStats = finalizeStats(base, acc, bonus, rta, panelLimits ? false : true);
+      for (const [k, v] of maxEntries) {
+        const got = panelLimits && k === "spd" ? (lowStats.panelSpd ?? lowStats.spd) : lowStats[k];
+        if (got > v) return;
+      }
+    }
+    // 速度順序的戰鬥速度限制（只影響速度，不影響其他面板下限）
+    if (battleMinSpd != null && optStats.spd < battleMinSpd) return;
+    if (battleMaxSpd != null) {
+      const lowBattle = finalizeStats(base, acc, bonus, rta, true);
+      if (lowBattle.spd > battleMaxSpd) return;
     }
     // topK 模式：樂觀上界仍達不到目前第 K 名（最差的一組）就直接剪掉
     if (topLimit > 0 && top.length >= topLimit) {

@@ -82,7 +82,7 @@ const MIN_LABEL: Record<StatKey, string> = {
   hp: "體力",
   atk: "攻擊",
   def: "防禦",
-  spd: "速度",
+  spd: "面板速度",
   cr: "暴率",
   cd: "暴傷",
   res: "抵抗",
@@ -161,8 +161,8 @@ interface ComboSortState {
 
 /** 表格成員欄位（表頭顯示順序與取值都靠這份） */
 const COMBO_MEMBER_COLUMNS: { key: ComboMemberStat; label: string }[] = [
-  { key: "panelSpd", label: "面板速" },
-  { key: "spd", label: "速度" },
+  { key: "panelSpd", label: "面板速度" },
+  { key: "spd", label: "戰鬥速度" },
   { key: "hp", label: "HP" },
   { key: "atk", label: "ATK" },
   { key: "def", label: "DEF" },
@@ -672,10 +672,14 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     return members;
   };
 
-  /** RTA 只吃符文 / 套裝 / 神器與速度隊長；建築、Buff、公會技能都不計 */
+  /**
+   * RTA 只吃符文 / 套裝 / 神器與速度隊長；Buff、公會技能與其他建築都不計。
+   * 速度建築 % 由「常用魔靈池」的設定決定（預設 0；要模擬 15% 就填 15），
+   * 會計入表格的戰鬥速度，但面板速度與數值下限仍以面板為準。
+   */
   const rtaBonus = {
     ...settings.bonus,
-    towerSpd: 0,
+    towerSpd: Math.max(0, Math.min(50, Math.round(deck.towerSpd || 0))),
     towerAtk: 0,
     towerHp: 0,
     towerDef: 0,
@@ -1147,7 +1151,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   value={deck.towerSpd}
                   onChange={(v) => update((prev) => ({ ...prev, towerSpd: Math.max(0, Math.min(50, v)) }))}
                   style={{ width: 58 }}
-                  title="速度圖騰 / 速度建築 %；RTA 實際上不計，預設 0"
+                  title="速度圖騰 / 速度建築 %：會加進「戰鬥速度」（速度隊長另外加）；RTA 預設 0，要模擬 15% 就填 15"
                 />
                 <span className="dim">%</span>
               </span>
@@ -1688,7 +1692,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   </table>
                 </div>
                 <div className="tiny dim" style={{ marginTop: 5 }}>
-                  「面板速」= 基礎速度 + 符文／套裝附加速度；「速度」= 戰鬥速度（再加速度隊長等加成，RTA 建築不計）。
+                  「面板速度」= 基礎速度 + 符文／套裝附加速度；「戰鬥速度」= 面板速度 + 速度建築 %（上方設定）+ 速度隊長技。
+                  數值下限以面板數值計算（速度下限 = 面板速度），速度順序與速度差則用戰鬥速度。
                   點表格列會彈出符文配置，確認後再按「套用這組」才會套用到下方配裝格（只影響本頁模擬，不會改寫遊戲存檔）。
                   點欄位標題可依該數值排序，再點一次切換高→低／低→高；速度差欄位顯示每隻與前一隻的實際速度差。
                 </div>
@@ -1729,7 +1734,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       <MonsterIcon id={monsterOfUnit(unit)?.id ?? 0} size={24} />
                       <span className="rta-speed-name">{labelOf(unit)}</span>
                       <span className="tiny dim">
-                        {info ? `${info.battleSpd} 速` : "—"}
+                        {info ? `${info.battleSpd} 戰鬥速` : "—"}
                         {info?.source === "none" && <span className="dim">（無符文）</span>}
                       </span>
                       {i > 0 ? (
@@ -1839,11 +1844,18 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       {slot.priority > 0 && ` · 優先 ${slot.priority}`}
                     </span>
 
-                    <span className="rta-deck-speed">
+                    <span
+                      className="rta-deck-speed"
+                      title={
+                        slotSpeed
+                          ? `戰鬥速度 ${slotSpeed.battleSpd}（面板速度 ${slotSpeed.finalPanelSpd} + 建築 ${slotSpeed.towerPct}% + 隊長 ${slotSpeed.leaderPct}%）`
+                          : undefined
+                      }
+                    >
                       {slotSpeed ? (
                         <>
                           <b className="mono gold">{slotSpeed.battleSpd}</b>
-                          <span className="tiny dim">速</span>
+                          <span className="tiny dim">戰鬥速</span>
                           <TickBadge spd={slotSpeed.battleSpd} rta />
                           <span className="tiny dim">
                             {result
@@ -1975,7 +1987,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       </div>
 
                       <div className="rta-deck-block">
-                        <div className="tiny dim" style={{ marginBottom: 4 }}>面板 / 實戰數值下限（0 = 不限；速度下限會和速度順序一起檢查）</div>
+                        <div className="tiny dim" style={{ marginBottom: 4 }}>數值下限（0 = 不限；全部以面板數值計算，速度下限 = 面板速度；速度順序另外用戰鬥速度檢查）</div>
                         <div className="rta-min-grid">
                           {STAT_KEYS.map((key) => (
                             <label key={key} className="rta-min-field">
@@ -2174,9 +2186,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     className="chip muted"
                     title={`面板速度 ${Math.round(m.stats.panelSpd ?? m.stats.spd)}（基礎速度 + 符文 / 套裝）`}
                   >
-                    面板速 <b className="mono">{Math.round(m.stats.panelSpd ?? m.stats.spd)}</b>
+                    面板速度 <b className="mono">{Math.round(m.stats.panelSpd ?? m.stats.spd)}</b>
                   </span>
-                  <span className="chip gold">速度 <b className="mono">{Math.round(m.stats.spd)}</b></span>
+                  <span className="chip gold">戰鬥速度 <b className="mono">{Math.round(m.stats.spd)}</b></span>
                   <span className="chip muted">HP {fmt(m.stats.hp)}</span>
                   <span className="chip muted">ATK {fmt(m.stats.atk)}</span>
                   <span className="chip muted">DEF {fmt(m.stats.def)}</span>

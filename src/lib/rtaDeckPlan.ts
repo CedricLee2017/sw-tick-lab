@@ -176,11 +176,11 @@ export function planRtaDeck(
 
     const bonus = { ...req.bonus, leadSpd: member.leaderPct ?? req.leaderPct, useGuild: false, grind: true };
     const artifacts = member.seedArtifacts ?? [];
-    const battle = statsForRunes(member.base, list, bonus, true, true, artifacts);
-    for (const [k, v] of Object.entries(min) as [StatKey, number][]) if (battle[k] < v) return null;
-    for (const [k, v] of Object.entries(max) as [StatKey, number][]) if (battle[k] > v) return null;
-
     const stats = statsForRunes(member.base, list, bonus, true, false, artifacts);
+    const panelValue = (k: StatKey) => (k === "spd" ? (stats.panelSpd ?? stats.spd) : stats[k]);
+    for (const [k, v] of Object.entries(min) as [StatKey, number][]) if (panelValue(k) < v) return null;
+    for (const [k, v] of Object.entries(max) as [StatKey, number][]) if (panelValue(k) > v) return null;
+
     const eff = list.reduce((sum, r) => sum + r.eff, 0) / 6;
     return {
       slotId: member.slotId,
@@ -206,18 +206,14 @@ export function planRtaDeck(
   ): PlanOne => {
     const min: Partial<Record<StatKey, number>> = { ...(member.min ?? {}) };
     const max: Partial<Record<StatKey, number>> = { ...(member.max ?? {}) };
-    if (spdMin != null) min.spd = Math.max(min.spd ?? 0, Math.round(spdMin));
-    if (spdMax != null) {
-      const cap = Math.round(spdMax);
-      max.spd = max.spd == null ? cap : Math.min(max.spd, cap);
-    }
+    // 速度順序的差距是「戰鬥速度」（含隊長 / 建築）；面板下限另外用 panelLimits 比對
+    const battleMinSpd = spdMin != null ? Math.round(spdMin) : undefined;
+    const battleMaxSpd = spdMax != null ? Math.round(spdMax) : undefined;
 
-    const loSpd = min.spd ?? 0;
-    const hiSpd = max.spd;
-    if (hiSpd != null && loSpd > hiSpd) {
+    if (battleMinSpd != null && battleMaxSpd != null && battleMinSpd > battleMaxSpd) {
       return {
         ok: false,
-        error: `「${member.label}」依速度順序需要 ${loSpd}～${hiSpd} 速，這個區間沒有可用的速度。請降低速度差或調整速度下限。`,
+        error: `「${member.label}」依速度順序需要戰鬥速度 ${battleMinSpd}～${battleMaxSpd} 速，這個區間沒有可用的速度。請降低速度差或調整速度下限。`,
       };
     }
 
@@ -251,6 +247,10 @@ export function planRtaDeck(
         topK: Math.max(1, req.topK),
         objective,
         artifactFlat: artifactFlatOf(member),
+        // RTA：速度 / 體力等下限都看面板數值；速度差只看戰鬥速度
+        panelLimits: true,
+        battleMinSpd,
+        battleMaxSpd,
       });
       nodes += res.nodes;
       truncated = truncated || res.truncated;
@@ -275,12 +275,12 @@ export function planRtaDeck(
 
     if (!chosen) {
       const rangeHint =
-        loSpd > 0 && hiSpd != null
-          ? `速度需求是 ${loSpd}～${hiSpd} 速。`
-          : loSpd > 0
-            ? `速度下限是 ${loSpd} 速。`
-            : hiSpd != null
-              ? `速度上限是 ${hiSpd} 速。`
+        battleMinSpd != null && battleMaxSpd != null
+          ? `戰鬥速度需求是 ${battleMinSpd}～${battleMaxSpd} 速。`
+          : battleMinSpd != null
+            ? `戰鬥速度下限是 ${battleMinSpd} 速。`
+            : battleMaxSpd != null
+              ? `戰鬥速度上限是 ${battleMaxSpd} 速。`
               : "";
       return {
         ok: false,

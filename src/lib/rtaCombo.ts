@@ -146,6 +146,8 @@ function seedResultOf(
   min: Partial<Record<StatKey, number>>,
   max: Partial<Record<StatKey, number>>,
   used: Set<number>,
+  battleMinSpd?: number,
+  battleMaxSpd?: number,
 ): RtaDeckPlanResult | null {
   const ids = member.seedRunes ?? [];
   if (ids.length !== 6) return null;
@@ -168,10 +170,13 @@ function seedResultOf(
   }
   const bonus = { ...req.bonus, leadSpd: member.leaderPct ?? req.leaderPct, useGuild: false, grind: true };
   const artifacts = member.seedArtifacts ?? [];
-  const battle = statsForRunes(member.base, list, bonus, true, true, artifacts);
-  for (const [k, v] of Object.entries(min) as [StatKey, number][]) if (battle[k] < v) return null;
-  for (const [k, v] of Object.entries(max) as [StatKey, number][]) if (battle[k] > v) return null;
   const stats = statsForRunes(member.base, list, bonus, true, false, artifacts);
+  const battle = statsForRunes(member.base, list, bonus, true, true, artifacts);
+  const panelValue = (k: StatKey) => (k === "spd" ? (stats.panelSpd ?? stats.spd) : stats[k]);
+  for (const [k, v] of Object.entries(min) as [StatKey, number][]) if (panelValue(k) < v) return null;
+  for (const [k, v] of Object.entries(max) as [StatKey, number][]) if (panelValue(k) > v) return null;
+  if (battleMinSpd != null && battle.spd < battleMinSpd) return null;
+  if (battleMaxSpd != null && battle.spd > battleMaxSpd) return null;
   const eff = list.reduce((sum, r) => sum + r.eff, 0) / 6;
   return {
     slotId: member.slotId,
@@ -197,11 +202,9 @@ function searchCandidates(
 ): SearchResult {
   const min: Partial<Record<StatKey, number>> = { ...(member.min ?? {}) };
   const max: Partial<Record<StatKey, number>> = { ...(member.max ?? {}) };
-  if (opts.minSpd != null) min.spd = Math.max(min.spd ?? 0, Math.round(opts.minSpd));
-  if (opts.maxSpd != null) {
-    const cap = Math.round(opts.maxSpd);
-    max.spd = max.spd == null ? cap : Math.min(max.spd, cap);
-  }
+  // 速度順序的差距是「戰鬥速度」（含隊長 / 建築），和面板下限分開處理
+  const battleMinSpd = opts.minSpd != null ? Math.round(opts.minSpd) : undefined;
+  const battleMaxSpd = opts.maxSpd != null ? Math.round(opts.maxSpd) : undefined;
   const objective = objectiveOfMember(member);
   const focus = normalizeFocus(member.focus);
   let nodes = 0;
@@ -235,6 +238,10 @@ function searchCandidates(
       objective,
       focus,
       artifactFlat: artifactFlatOf(member),
+      // RTA：速度 / 體力等下限都看面板數值；速度差只看戰鬥速度
+      panelLimits: true,
+      battleMinSpd,
+      battleMaxSpd,
     });
     nodes += res.nodes;
     truncated = truncated || res.truncated;
@@ -244,7 +251,7 @@ function searchCandidates(
     }
     // 第一階找不到時，先確認目前 RTA 配裝是否本來就達標
     if (stepIndex === 0) {
-      const seed = seedResultOf(req, member, min, max, new Set(req.excludeRunes));
+      const seed = seedResultOf(req, member, min, max, new Set(req.excludeRunes), battleMinSpd, battleMaxSpd);
       if (seed) {
         return {
           builds: [

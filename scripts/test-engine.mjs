@@ -2849,6 +2849,50 @@ check("RTA 組合：只配 1 隻時也會列出多組候選配裝", () => {
   assert.equal(keys.size, out.plans.length, "每組配裝都不同");
 });
 
+check("RTA 組合：速度下限看面板速度（建築與隊長只加戰鬥速度）", () => {
+  const base = rtaComboReq();
+  const out = planRtaCombos({
+    ...base,
+    members: [{ ...base.members[0], min: { spd: 270 }, leaderPct: 24 }],
+    bonus: { ...teamBonus, towerSpd: 15 },
+    leaderPct: 24,
+    maxPlans: 10,
+  });
+  assert.equal(out.ok, true, out.ok ? "" : out.error);
+  assert.ok(out.plans.length > 0, "應找到符合面板下限的配裝");
+  for (const plan of out.plans) {
+    const m = plan.members[0];
+    assert.ok(m.stats.panelSpd >= 270, `面板速度 ${m.stats.panelSpd} 應 ≥ 270`);
+    assert.ok(m.stats.spd > m.stats.panelSpd, "戰鬥速度應高於面板速度（含建築與隊長）");
+  }
+});
+
+check("RTA 面板下限：速度下限只比面板速度，不會把建築 / 隊長算進去", () => {
+  const runes = [];
+  for (let slot = 1; slot <= 6; slot++) {
+    runes.push({
+      id: 990000 + slot, slot, set: 10 + slot, grade: 6, rank: 5, level: 15, eff: 60,
+      main: { t: 4, v: 10 }, prefix: { t: 0, v: 0 },
+      subs: [{ t: 8, v: 15, g: 0 }], occupied: 0,
+    });
+  }
+  const base = { hp: 12000, atk: 700, def: 600, spd: 100, cr: 15, cd: 50, res: 15, acc: 0 };
+  const bonus = { ...teamBonus, towerSpd: 15, leadSpd: 24 };
+  const run = (minSpd) =>
+    optimize({
+      base, runes, required: [], min: { spd: minSpd }, max: {}, bonus, pool: 6,
+      allowEquipped: true, targetUnit: 0, rta: true, maxNodes: 100_000, topK: 5,
+      objective: "eff", panelLimits: true,
+    });
+  // 面板速度 = 100 + 6×15 = 190；戰鬥速度 = 190 + ceil(100 × (15% + 24%)) = 229
+  const ok = run(190);
+  assert.ok(ok.topBuilds.length > 0, "面板 190 應配得出來");
+  assert.equal(ok.topBuilds[0].stats.panelSpd, 190);
+  assert.equal(ok.topBuilds[0].stats.spd, 229);
+  const bad = run(191);
+  assert.equal(bad.topBuilds.length, 0, "面板上限 190，下限 191 不應有結果（不能誤用戰鬥速度 229）");
+});
+
 check("RTA 組合：剛好差 N 速找不到時會回報可行的錯誤訊息", () => {
   const out = planRtaCombos(
     rtaComboReq({ gapMode: "exact", members: rtaComboReq().members.map((m, i) => ({ ...m, gap: i === 0 ? 0 : 999 })) }),
