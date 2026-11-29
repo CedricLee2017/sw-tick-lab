@@ -151,7 +151,7 @@ function clearStoredCombos(key: string): void {
 }
 
 /** 組合表格可排序的成員欄位 */
-type ComboMemberStat = "spd" | "hp" | "atk" | "def" | "cr" | "eff";
+type ComboMemberStat = "panelSpd" | "spd" | "hp" | "atk" | "def" | "cr" | "eff";
 /** 排序 key：整組分數，或某隻魔靈的某個欄位 */
 type ComboSortKey = "score" | "focus" | "eff" | "spd" | `slot:${string}:${ComboMemberStat}`;
 interface ComboSortState {
@@ -161,6 +161,7 @@ interface ComboSortState {
 
 /** 表格成員欄位（表頭顯示順序與取值都靠這份） */
 const COMBO_MEMBER_COLUMNS: { key: ComboMemberStat; label: string }[] = [
+  { key: "panelSpd", label: "面板速" },
   { key: "spd", label: "速度" },
   { key: "hp", label: "HP" },
   { key: "atk", label: "ATK" },
@@ -987,6 +988,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     if (!m) return Number.NEGATIVE_INFINITY;
     if (stat === "eff") return m.eff;
     if (stat === "cr") return m.stats.cr;
+    if (stat === "panelSpd") return m.stats.panelSpd ?? m.stats.spd;
     return m.stats[stat as "spd" | "hp" | "atk" | "def"];
   };
   const comboRowsShown = [...comboRows].sort((a, b) => {
@@ -1558,7 +1560,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 </div>
 
                 <div className="table-scroll" style={{ marginTop: 6 }}>
-                  <table className="table rta-combo-table" style={{ minWidth: 140 + comboSlots.length * 330 }}>
+                  <table className="table rta-combo-table" style={{ minWidth: 150 + comboSlots.length * 390 }}>
                     <thead>
                       <tr>
                         <th rowSpan={2} style={{ width: 44 }}>#</th>
@@ -1623,20 +1625,48 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                             {cells.flatMap((cell) => {
                               const m = cell.member;
                               if (!m) {
-                                return ["—", "—", "—", "—", "—", "—"].map((v, k) => (
-                                  <td key={`${cell.slot.id}:${k}`} className="num dim">{v}</td>
+                                return COMBO_MEMBER_COLUMNS.map((col) => (
+                                  <td key={`${cell.slot.id}:${col.key}`} className="num dim">—</td>
                                 ));
                               }
-                              return [
-                                <td key={`${cell.slot.id}:spd`} className="num mono">
-                                  <b className="gold">{Math.round(m.stats.spd)}</b>
-                                </td>,
-                                <td key={`${cell.slot.id}:hp`} className="num mono">{fmt(m.stats.hp)}</td>,
-                                <td key={`${cell.slot.id}:atk`} className="num mono">{fmt(m.stats.atk)}</td>,
-                                <td key={`${cell.slot.id}:def`} className="num mono">{fmt(m.stats.def)}</td>,
-                                <td key={`${cell.slot.id}:cr`} className="num mono">{Math.round(m.stats.cr)}%</td>,
-                                <td key={`${cell.slot.id}:eff`} className="num mono">{Math.round(m.eff * 10) / 10}%</td>,
-                              ];
+                              const panel = m.stats.panelSpd ?? m.stats.spd;
+                              const baseSpd =
+                                cell.unit && cell.monster
+                                  ? baseStats(cell.monster, cell.unit.stars, cell.unit.level).spd
+                                  : 0;
+                              return COMBO_MEMBER_COLUMNS.map((col) => {
+                                const key = `${cell.slot.id}:${col.key}`;
+                                switch (col.key) {
+                                  case "panelSpd":
+                                    return (
+                                      <td
+                                        key={key}
+                                        className="num mono"
+                                        title={`面板速度 ${Math.round(panel)} = 基礎 ${baseSpd} + 符文 / 套裝 ${Math.round(panel) - baseSpd}`}
+                                      >
+                                        {Math.round(panel)}
+                                      </td>
+                                    );
+                                  case "spd":
+                                    return (
+                                      <td key={key} className="num mono">
+                                        <b className="gold">{Math.round(m.stats.spd)}</b>
+                                      </td>
+                                    );
+                                  case "hp":
+                                    return <td key={key} className="num mono">{fmt(m.stats.hp)}</td>;
+                                  case "atk":
+                                    return <td key={key} className="num mono">{fmt(m.stats.atk)}</td>;
+                                  case "def":
+                                    return <td key={key} className="num mono">{fmt(m.stats.def)}</td>;
+                                  case "cr":
+                                    return <td key={key} className="num mono">{Math.round(m.stats.cr)}%</td>;
+                                  default:
+                                    return (
+                                      <td key={key} className="num mono">{Math.round(m.eff * 10) / 10}%</td>
+                                    );
+                                }
+                              });
                             })}
                             <td className="tiny">
                               {plan.gaps.length === 0 ? (
@@ -1658,6 +1688,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   </table>
                 </div>
                 <div className="tiny dim" style={{ marginTop: 5 }}>
+                  「面板速」= 基礎速度 + 符文／套裝附加速度；「速度」= 戰鬥速度（再加速度隊長等加成，RTA 建築不計）。
                   點表格列會彈出符文配置，確認後再按「套用這組」才會套用到下方配裝格（只影響本頁模擬，不會改寫遊戲存檔）。
                   點欄位標題可依該數值排序，再點一次切換高→低／低→高；速度差欄位顯示每隻與前一隻的實際速度差。
                 </div>
@@ -2139,6 +2170,12 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 </div>
 
                 <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
+                  <span
+                    className="chip muted"
+                    title={`面板速度 ${Math.round(m.stats.panelSpd ?? m.stats.spd)}（基礎速度 + 符文 / 套裝）`}
+                  >
+                    面板速 <b className="mono">{Math.round(m.stats.panelSpd ?? m.stats.spd)}</b>
+                  </span>
                   <span className="chip gold">速度 <b className="mono">{Math.round(m.stats.spd)}</b></span>
                   <span className="chip muted">HP {fmt(m.stats.hp)}</span>
                   <span className="chip muted">ATK {fmt(m.stats.atk)}</span>
