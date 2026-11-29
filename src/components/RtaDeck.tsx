@@ -151,7 +151,7 @@ function clearStoredCombos(key: string): void {
 }
 
 /** 組合表格可排序的成員欄位 */
-type ComboMemberStat = "panelSpd" | "spd" | "hp" | "atk" | "def" | "cr" | "eff";
+type ComboMemberStat = "panelSpd" | "spd" | "hp" | "atk" | "def" | "cr" | "cd" | "acc" | "res" | "eff";
 /** 排序 key：整組分數，或某隻魔靈的某個欄位 */
 type ComboSortKey = "score" | "focus" | "eff" | "spd" | `slot:${string}:${ComboMemberStat}`;
 interface ComboSortState {
@@ -167,6 +167,9 @@ const COMBO_MEMBER_COLUMNS: { key: ComboMemberStat; label: string }[] = [
   { key: "atk", label: "ATK" },
   { key: "def", label: "DEF" },
   { key: "cr", label: "暴率" },
+  { key: "cd", label: "暴傷" },
+  { key: "acc", label: "命中" },
+  { key: "res", label: "抵抗" },
   { key: "eff", label: "效率" },
 ];
 
@@ -1034,9 +1037,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const m = cell?.member;
     if (!m) return Number.NEGATIVE_INFINITY;
     if (stat === "eff") return m.eff;
-    if (stat === "cr") return m.stats.cr;
     if (stat === "panelSpd") return m.stats.panelSpd ?? m.stats.spd;
-    return m.stats[stat as "spd" | "hp" | "atk" | "def"];
+    return m.stats[stat as "spd" | "hp" | "atk" | "def" | "cr" | "cd" | "acc" | "res"];
   };
   const comboRowsShown = [...comboRows].sort((a, b) => {
     const d = comboValue(a) - comboValue(b);
@@ -1667,7 +1669,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 </div>
 
                 <div className="table-scroll" style={{ marginTop: 6 }}>
-                  <table className="table rta-combo-table" style={{ minWidth: 150 + comboSlots.length * 390 }}>
+                  <table className="table rta-combo-table" style={{ minWidth: 150 + comboSlots.length * 560 }}>
                     <thead>
                       <tr>
                         <th rowSpan={2} style={{ width: 44 }}>#</th>
@@ -1768,6 +1770,12 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                                     return <td key={key} className="num mono">{fmt(m.stats.def)}</td>;
                                   case "cr":
                                     return <td key={key} className="num mono">{Math.round(m.stats.cr)}%</td>;
+                                  case "cd":
+                                    return <td key={key} className="num mono">{Math.round(m.stats.cd)}%</td>;
+                                  case "acc":
+                                    return <td key={key} className="num mono">{Math.round(m.stats.acc)}%</td>;
+                                  case "res":
+                                    return <td key={key} className="num mono">{Math.round(m.stats.res)}%</td>;
                                   default:
                                     return (
                                       <td key={key} className="num mono">{Math.round(m.eff * 10) / 10}%</td>
