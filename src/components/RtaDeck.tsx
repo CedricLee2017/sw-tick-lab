@@ -99,6 +99,55 @@ type BudgetKey = keyof typeof BUDGETS;
 const COMBO_PAGE_SIZE = 20;
 /** 一次要產生幾組組合 */
 const COMBO_PLAN_COUNTS = [20, 60, 100] as const;
+/** 上次配符的組合最多保存幾組（避免 localStorage 爆掉） */
+const MAX_STORED_COMBOS = 100;
+const COMBO_STORAGE_SUFFIX = ":combos";
+
+/** 讀取上次配符的組合（同一個瀏覽器／存檔） */
+function loadStoredCombos(key: string): { plans: RtaComboPlan[]; index: number } | null {
+  if (!key || typeof localStorage === "undefined") return null;
+  try {
+    const text = localStorage.getItem(key);
+    if (!text) return null;
+    const raw = JSON.parse(text) as { plans?: unknown; index?: unknown };
+    if (!Array.isArray(raw.plans)) return null;
+    const plans = raw.plans
+      .filter((p): p is RtaComboPlan => !!p && typeof p === "object" && Array.isArray((p as RtaComboPlan).members))
+      .slice(0, MAX_STORED_COMBOS);
+    if (plans.length === 0) return null;
+    const index = Math.max(0, Math.min(plans.length - 1, Number(raw.index) || 0));
+    return { plans, index };
+  } catch {
+    return null;
+  }
+}
+
+/** 保存上次配符的組合；太大時從後面砍半，確保還寫得進去 */
+function saveStoredCombos(key: string, plans: RtaComboPlan[], index: number): void {
+  if (!key || typeof localStorage === "undefined") return;
+  try {
+    let list = plans.slice(0, MAX_STORED_COMBOS);
+    let at = Math.max(0, Math.min(list.length - 1, index));
+    let text = JSON.stringify({ plans: list, index: at });
+    while (text.length > 1_500_000 && list.length > 10) {
+      list = list.slice(0, Math.ceil(list.length / 2));
+      at = Math.max(0, Math.min(list.length - 1, at));
+      text = JSON.stringify({ plans: list, index: at });
+    }
+    localStorage.setItem(key, text);
+  } catch {
+    /* 容量不足時忽略；下次配符會再試 */
+  }
+}
+
+function clearStoredCombos(key: string): void {
+  if (!key || typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* 忽略 */
+  }
+}
 
 /** 組合表格的排序欄位 */
 type ComboSort = "score" | "focus" | "eff" | "spd";
@@ -207,6 +256,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     setCombos([]);
     setComboIndex(0);
     setComboPage(0);
+    if (comboStorageKey) clearStoredCombos(comboStorageKey);
     setDeck((prev) => ({ ...fn(prev), updatedAt: Date.now() }));
   };
 
@@ -334,12 +384,15 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   /** 一次要產生幾組組合 */
   const [planCount, setPlanCount] = useState<number>(60);
 
-  // 換帳號（存檔）時清掉上一份存檔的組合，避免表格顯示到別人的符文
+  // 換帳號（存檔）時換成該存檔上次的組合；沒有就清空，避免顯示到別人的符文
   useEffect(() => {
-    setCombos([]);
-    setComboIndex(0);
+    const saved = storageKey ? loadStoredCombos(`${storageKey}${COMBO_STORAGE_SUFFIX}`) : null;
+    setCombos(saved?.plans ?? []);
+    setComboIndex(saved?.index ?? 0);
     setComboPage(0);
   }, [storageKey]);
+  /** 目前存檔的組合儲存位置（重新整理 / 開新分頁後還能看上次結果） */
+  const comboStorageKey = storageKey ? `${storageKey}${COMBO_STORAGE_SUFFIX}` : "";
   /** 戰鬥速度面板要顯示目前 RTA 配裝，還是上次配符結果 */
   const [speedSource, setSpeedSource] = useState<SpeedSource>("current");
   /** RTA Deck 的分頁：自己的配裝 / SWC 支援魔靈樣本 */
@@ -647,6 +700,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const applyCombo = (plan: RtaComboPlan) => {
     const at = combos.findIndex((p) => p.index === plan.index);
     setComboIndex(at >= 0 ? at : 0);
+    saveStoredCombos(comboStorageKey, combos, at >= 0 ? at : 0);
     setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(plan) }, updatedAt: Date.now() }));
   };
 
@@ -741,6 +795,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         setCombos(plans);
         setComboIndex(0);
         setComboPage(0);
+        saveStoredCombos(comboStorageKey, plans, 0);
         const first = plans[0];
         if (first) {
           setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(first) }, updatedAt: Date.now() }));
@@ -768,24 +823,24 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         };
       }
       setDeck((prev) => ({ ...prev, results, updatedAt: Date.now() }));
-      setCombos([
-        {
-          index: 1,
-          members: out.members,
-          score: 0,
-          focusFit:
-            out.members.length > 0
-              ? Math.round((out.members.reduce((s, m) => s + m.focusFit, 0) / out.members.length) * 10) / 10
-              : 0,
-          totalEff:
-            out.members.length > 0
-              ? Math.round((out.members.reduce((s, m) => s + m.eff, 0) / out.members.length) * 10) / 10
-              : 0,
-          gaps: [],
-          gapsOk: true,
-          notes: [],
-        },
-      ]);
+      const single: RtaComboPlan = {
+        index: 1,
+        members: out.members,
+        score: 0,
+        focusFit:
+          out.members.length > 0
+            ? Math.round((out.members.reduce((s, m) => s + m.focusFit, 0) / out.members.length) * 10) / 10
+            : 0,
+        totalEff:
+          out.members.length > 0
+            ? Math.round((out.members.reduce((s, m) => s + m.eff, 0) / out.members.length) * 10) / 10
+            : 0,
+        gaps: [],
+        gapsOk: true,
+        notes: [],
+      };
+      setCombos([single]);
+      saveStoredCombos(comboStorageKey, [single], 0);
       notify(`RTA Deck 配符完成：${out.members.length} 隻（${Math.round(out.ms / 100) / 10} 秒）`);
     };
     worker.onerror = (ev) => {
@@ -1412,7 +1467,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               <div className="empty tiny" style={{ padding: "18px 0" }}>
                 {comboSlots.length === 0
                   ? "還沒有加入配裝格的魔靈。"
-                  : "還沒有一鍵配符結果。按上方「一鍵配 N 隻」就會列出所有組合。"}
+                  : "還沒有一鍵配符結果。按上方「一鍵配 N 隻」就會列出所有組合；結果會存在這個瀏覽器，重新整理或開新分頁也能看到上次的組合。"}
               </div>
             ) : (
               <>
