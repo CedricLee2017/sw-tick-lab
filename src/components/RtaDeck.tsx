@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronUp,
   Crown,
@@ -149,14 +150,23 @@ function clearStoredCombos(key: string): void {
   }
 }
 
-/** 組合表格的排序欄位 */
-type ComboSort = "score" | "focus" | "eff" | "spd";
+/** 組合表格可排序的成員欄位 */
+type ComboMemberStat = "spd" | "hp" | "atk" | "def" | "cr" | "eff";
+/** 排序 key：整組分數，或某隻魔靈的某個欄位 */
+type ComboSortKey = "score" | "focus" | "eff" | "spd" | `slot:${string}:${ComboMemberStat}`;
+interface ComboSortState {
+  key: ComboSortKey;
+  dir: "asc" | "desc";
+}
 
-const COMBO_SORTS: { key: ComboSort; label: string }[] = [
-  { key: "score", label: "組合分數" },
-  { key: "focus", label: "平均焦點契合" },
-  { key: "eff", label: "平均符文效率" },
-  { key: "spd", label: "最快成員速度" },
+/** 表格成員欄位（表頭顯示順序與取值都靠這份） */
+const COMBO_MEMBER_COLUMNS: { key: ComboMemberStat; label: string }[] = [
+  { key: "spd", label: "速度" },
+  { key: "hp", label: "HP" },
+  { key: "atk", label: "ATK" },
+  { key: "def", label: "DEF" },
+  { key: "cr", label: "暴率" },
+  { key: "eff", label: "效率" },
 ];
 
 const setsOf = (runes: Rune[]) => {
@@ -379,8 +389,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   /** 配符組合：一次產生多組（符文不重複＋速度差），用表格列出 */
   const [combos, setCombos] = useState<RtaComboPlan[]>([]);
   const [comboIndex, setComboIndex] = useState(0);
-  const [comboSort, setComboSort] = useState<ComboSort>("score");
+  const [comboSort, setComboSort] = useState<ComboSortState>({ key: "score", dir: "desc" });
   const [comboPage, setComboPage] = useState(0);
+  /** 點表格列打開的符文配置視窗（存 plan.index） */
+  const [comboDetailId, setComboDetailId] = useState<number | null>(null);
   /** 一次要產生幾組組合 */
   const [planCount, setPlanCount] = useState<number>(60);
 
@@ -962,15 +974,44 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     })
     .filter((row) => row.cells.some((c) => !!c.member));
 
-  const comboValue = (row: (typeof comboRows)[number]) => {
-    switch (comboSort) {
-      case "focus": return row.plan.focusFit;
-      case "eff": return row.plan.totalEff;
-      case "spd": return Math.max(0, ...row.plan.members.map((m) => m.stats.spd));
-      default: return row.plan.score;
-    }
+  const comboValue = (row: (typeof comboRows)[number]): number => {
+    const key = comboSort.key;
+    if (key === "focus") return row.plan.focusFit;
+    if (key === "eff") return row.plan.totalEff;
+    if (key === "spd") return Math.max(0, ...row.plan.members.map((m) => m.stats.spd));
+    if (key === "score") return row.plan.score;
+    // slot:<slotId>:<欄位>：沒有這隻的結果時排在最後
+    const [, slotId, stat] = key.split(":");
+    const cell = row.cells.find((c) => c.slot.id === slotId);
+    const m = cell?.member;
+    if (!m) return Number.NEGATIVE_INFINITY;
+    if (stat === "eff") return m.eff;
+    if (stat === "cr") return m.stats.cr;
+    return m.stats[stat as "spd" | "hp" | "atk" | "def"];
   };
-  const comboRowsShown = [...comboRows].sort((a, b) => comboValue(b) - comboValue(a));
+  const comboRowsShown = [...comboRows].sort((a, b) => {
+    const d = comboValue(a) - comboValue(b);
+    return comboSort.dir === "asc" ? d : -d;
+  });
+  /** 點表頭排序；再點同一欄切換高→低 / 低→高 */
+  const toggleComboSort = (key: ComboSortKey) => {
+    setComboSort((prev) =>
+      prev.key === key ? { key, dir: prev.dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" },
+    );
+    setComboPage(0);
+  };
+  const comboSortMark = (key: ComboSortKey) =>
+    comboSort.key === key ? (comboSort.dir === "desc" ? " ▼" : " ▲") : "";
+  const comboDetailPlan = comboDetailId == null ? undefined : combos.find((p) => p.index === comboDetailId);
+  const comboDetailCells = comboDetailPlan
+    ? comboSlots.flatMap((slot) => {
+        const m = comboDetailPlan.members.find((x) => x.slotId === slot.id);
+        const unit = unitOf(slot.unitId);
+        const monster = monsterOfUnit(unit);
+        const runes = m ? m.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r) : [];
+        return [{ slot, unit, monster, member: m, runes, sets: setsOf(runes) }];
+      })
+    : [];
   const comboPageCount = Math.max(1, Math.ceil(comboRowsShown.length / COMBO_PAGE_SIZE));
   const comboPageSafe = Math.min(comboPage, comboPageCount - 1);
   const comboPageStart = comboPageSafe * COMBO_PAGE_SIZE;
@@ -1421,7 +1462,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 </div>
                 <div className="tiny dim">
                   每一列是一組「{comboSlots.length} 隻同時配好」的組合：符文不重複，並套用速度順序與速度差。
-                  焦點優先次序前面的魔靈會先拿走最符合焦點的符文；點一列即可套用。
+                  焦點優先次序前面的魔靈會先拿走最符合焦點的符文；點一列可看符文配置。
                 </div>
               </div>
               <div className="row wrap" style={{ gap: 6 }}>
@@ -1437,20 +1478,18 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     <option key={n} value={n}>{n} 組</option>
                   ))}
                 </select>
-                <span className="tiny dim">排序</span>
-                <select
-                  className="select"
-                  style={{ width: 140 }}
-                  value={comboSort}
-                  onChange={(e) => {
-                    setComboSort(e.target.value as ComboSort);
+                <span className="tiny dim">排序：點欄位標題 ▲▼</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setComboSort({ key: "score", dir: "desc" });
                     setComboPage(0);
                   }}
+                  title="回到組合分數（高到低）"
                 >
-                  {COMBO_SORTS.map((s) => (
-                    <option key={s.key} value={s.key}>{s.label}</option>
-                  ))}
-                </select>
+                  <RotateCcw size={11} /> 重設排序
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
@@ -1523,12 +1562,20 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     <thead>
                       <tr>
                         <th rowSpan={2} style={{ width: 44 }}>#</th>
-                        <th rowSpan={2} className="num" style={{ width: 70 }}>分數</th>
+                        <th
+                          rowSpan={2}
+                          className="num rta-combo-sortable"
+                          style={{ width: 78 }}
+                          onClick={() => toggleComboSort("score")}
+                          title="點擊依組合分數排序（再點切換高低）"
+                        >
+                          分數{comboSortMark("score")}
+                        </th>
                         {comboSlots.map((slot, i) => {
                           const unit = unitOf(slot.unitId);
                           const monster = monsterOfUnit(unit);
                           return (
-                            <th key={slot.id} colSpan={6} className="rta-combo-group">
+                            <th key={slot.id} colSpan={COMBO_MEMBER_COLUMNS.length} className="rta-combo-group">
                               <span className="row" style={{ gap: 4, justifyContent: "center" }}>
                                 <MonsterIcon id={monster?.id ?? 0} size={16} />
                                 {i + 1}. {labelOf(unit)}
@@ -1541,9 +1588,19 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       </tr>
                       <tr>
                         {comboSlots.flatMap((slot) =>
-                          ["速度", "HP", "ATK", "DEF", "暴率", "效率"].map((label) => (
-                            <th key={`${slot.id}:${label}`} className="num rta-combo-sub">{label}</th>
-                          )),
+                          COMBO_MEMBER_COLUMNS.map((col) => {
+                            const key: ComboSortKey = `slot:${slot.id}:${col.key}`;
+                            return (
+                              <th
+                                key={`${slot.id}:${col.key}`}
+                                className="num rta-combo-sub rta-combo-sortable"
+                                onClick={() => toggleComboSort(key)}
+                                title={`點擊依「${col.label}」排序（再點切換高低）`}
+                              >
+                                {col.label}{comboSortMark(key)}
+                              </th>
+                            );
+                          }),
                         )}
                       </tr>
                     </thead>
@@ -1555,8 +1612,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                             key={plan.index}
                             className={selected ? "is-active" : undefined}
                             style={{ cursor: "pointer" }}
-                            onClick={() => applyCombo(plan)}
-                            title="點擊套用這一組"
+                            onClick={() => setComboDetailId(plan.index)}
+                            title="點擊查看這組的符文配置"
                           >
                             <td className="num">
                               <b>{comboPageStart + rowIdx + 1}</b>
@@ -1601,9 +1658,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   </table>
                 </div>
                 <div className="tiny dim" style={{ marginTop: 5 }}>
-                  點表格列會把整組符文套用到下方的配裝格（只影響本頁模擬，不會改寫遊戲存檔）。
-                  排序目前用「{COMBO_SORTS.find((s) => s.key === comboSort)?.label ?? "組合分數"}」；
-                  速度差欄位顯示每隻與前一隻的實際速度差。
+                  點表格列會彈出符文配置，確認後再按「套用這組」才會套用到下方配裝格（只影響本頁模擬，不會改寫遊戲存檔）。
+                  點欄位標題可依該數值排序，再點一次切換高→低／低→高；速度差欄位顯示每隻與前一隻的實際速度差。
                 </div>
               </>
             )}
@@ -2036,6 +2092,105 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           <div className="tiny dim" style={{ marginTop: 12, lineHeight: 1.6 }}>
             目前配置來自存檔的 <span className="mono">world_arena_rune_equip_list</span> /{" "}
             <span className="mono">world_arena_artifact_equip_list</span>。RTA Deck 的配符結果只會顯示在這一頁，不會改寫遊戲存檔。
+          </div>
+        </Modal>
+      )}
+
+      {/* ── 組合的符文配置明細 ───────────────────── */}
+      {comboDetailPlan && (
+        <Modal
+          title={`配符組合 #${comboRowsShown.findIndex((r) => r.plan.index === comboDetailPlan.index) + 1 || comboDetailPlan.index}${comboSlots.length > 1 ? ` · ${comboSlots.length} 隻` : ""}`}
+          onClose={() => setComboDetailId(null)}
+          width={900}
+        >
+          <div className="row wrap" style={{ gap: 6 }}>
+            <span className="chip gold">組合分數 {comboDetailPlan.score || "—"}</span>
+            <span className="chip muted">平均效率 {comboDetailPlan.totalEff}%</span>
+            <span className="chip muted">平均焦點 {comboDetailPlan.focusFit}%</span>
+            {comboDetailPlan.gaps.length > 0 && (
+              <span className={`chip ${comboDetailPlan.gapsOk ? "green" : "red"}`}>
+                速度差 {comboDetailPlan.gaps.map((g) => g.actual).join(" / ")}
+              </span>
+            )}
+            {comboDetailPlan.notes.length > 0 && (
+              <span className="chip gold" title={comboDetailPlan.notes.join(" ")}>⚠ {comboDetailPlan.notes[0]}</span>
+            )}
+          </div>
+
+          {comboDetailCells.map((cell, i) => {
+            const m = cell.member;
+            if (!m) return null;
+            const setText = Object.keys(cell.sets).length > 0 ? setSummary(cell.sets) : "—";
+            return (
+              <div key={cell.slot.id} style={{ marginTop: i === 0 ? 14 : 22 }}>
+                <div className="row between wrap" style={{ gap: 8, alignItems: "center" }}>
+                  <div className="row" style={{ gap: 7, minWidth: 0 }}>
+                    <span className="build-rank">{i + 1}</span>
+                    <MonsterIcon id={cell.monster?.id ?? 0} size={30} />
+                    <span className="col" style={{ gap: 0, minWidth: 0 }}>
+                      <b>{labelOf(cell.unit)}</b>
+                      <span className="tiny dim">
+                        {TEAM_ROLE_LABELS[cell.slot.role]} · 速度順序第 {i + 1} 隻
+                        {cell.slot.priority > 0 && ` · 配符優先 ${cell.slot.priority}`}
+                      </span>
+                    </span>
+                  </div>
+                  <span className="tiny dim">{cell.runes.length}/6 · {setText}</span>
+                </div>
+
+                <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
+                  <span className="chip gold">速度 <b className="mono">{Math.round(m.stats.spd)}</b></span>
+                  <span className="chip muted">HP {fmt(m.stats.hp)}</span>
+                  <span className="chip muted">ATK {fmt(m.stats.atk)}</span>
+                  <span className="chip muted">DEF {fmt(m.stats.def)}</span>
+                  <span className="chip muted">EHP {fmt(m.ehp)}</span>
+                  <span className="chip muted">暴率 {Math.round(m.stats.cr)}%</span>
+                  <span className="chip muted">暴傷 {Math.round(m.stats.cd)}%</span>
+                  <span className="chip muted">抵抗 {Math.round(m.stats.res)}%</span>
+                  <span className="chip muted">命中 {Math.round(m.stats.acc)}%</span>
+                  <span className="chip muted">效率 {Math.round(m.eff * 10) / 10}%</span>
+                </div>
+
+                {cell.runes.length === 0 ? (
+                  <div className="empty tiny" style={{ marginTop: 8 }}>這隻在這組組合裡沒有符文</div>
+                ) : (
+                  <div style={{ marginTop: 8 }}>
+                    <RuneBoard
+                      runes={cell.runes}
+                      renderRune={(r: Rune) => (
+                        <RuneCard
+                          rune={r}
+                          owner={labelOf(cell.unit)}
+                          locked={lockedSet.has(r.id)}
+                          excluded={excludedSet.has(r.id)}
+                          onToggleLock={() => toggleRuneFlag("locked", r.id)}
+                          onToggleExclude={() => toggleRuneFlag("excluded", r.id)}
+                        />
+                      )}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <div className="row between wrap" style={{ gap: 8, marginTop: 18 }}>
+            <span className="tiny dim">這是本頁的模擬結果，不會改寫遊戲存檔或 RTA 目前配裝。</span>
+            <div className="row" style={{ gap: 6 }}>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setComboDetailId(null)}>
+                關閉
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  applyCombo(comboDetailPlan);
+                  setComboDetailId(null);
+                }}
+              >
+                <Check size={13} /> 套用這組
+              </button>
+            </div>
           </div>
         </Modal>
       )}

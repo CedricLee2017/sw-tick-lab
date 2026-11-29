@@ -2485,6 +2485,14 @@ p { margin: 0; }
 .rta-combo-table tbody tr:hover td {
   background: rgba(255, 255, 255, .03);
 }
+.rta-combo-table .rta-combo-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+.rta-combo-table .rta-combo-sortable:hover {
+  color: var(--gold);
+  background: rgba(242, 198, 92, .08);
+}
 .rta-result-table th,
 .rta-result-table td {
   white-space: nowrap;
