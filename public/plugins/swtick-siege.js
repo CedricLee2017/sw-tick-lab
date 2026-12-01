@@ -19,23 +19,25 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.0.0";
+const version = "1.3.0";
 
 module.exports = {
   pluginName,
   version,
   pluginDescription:
-    "把據點戰進攻紀錄（雙方隊伍、勝負、公會）自動上傳到 SW Tick Lab，於公會 → 據點戰頁面查看。",
+    "把據點戰進攻紀錄（雙方隊伍、勝負、公會）自動上傳到 SW Tick Lab，並可附上自己進攻隊的符礦快照。",
   defaultConfig: {
     enabled: true,
     siteURL: "https://sw-tick-lab.pages.dev",
     token: "",
     saveToFile: false,
+    snapshotBuilds: true,
   },
   defaultConfigDetails: {
     siteURL: { label: "SW Tick Lab 網站網址", type: "input" },
     token: { label: "SW Tick Lab 上傳金鑰（公會 → 據點戰頁面產生）", type: "input" },
     saveToFile: { label: "同時把 3MDC JSON 存到 SWEX 資料夾（備份用）" },
+    snapshotBuilds: { label: "上傳自己進攻隊的符文／神器快照（只含那 3 隻魔靈）" },
   },
 
   init(proxy, config) {
@@ -48,11 +50,20 @@ module.exports = {
       observerDefenses: [],
       observerAttacks: [],
       viewerWizardId: 0,
+      /** 登入時快取的帳號存檔；用來把進攻隊的符礦配置一起記錄 */
+      account: null,
+      /** 從遊戲封包看到的隊伍符礦（隊友進攻 / 防守、戰鬥開始的雙方） */
+      builds: this.loadBuildCache(config),
+      /** 最近處理過的戰鬥，之後補到符礦時可以重新上傳 */
+      recentBattles: [],
       seen: new Set(),
       warned: false,
     };
 
     const commands = [
+      // 登入時的快取（含 unit_list / runes / artifacts），用來做符礦快照
+      "HubUserLogin",
+      "GuestLogin",
       "GetGuildSiegeMatchupInfo",
       "GetGuildSiegeMatchupInfoForFinished",
       "GetGuildSiegeRankingInfo",
@@ -64,8 +75,13 @@ module.exports = {
       // 遊戲內「據點進攻 / 防守紀錄」與戰報
       "GetGuildSiegeBaseDefenseUnitList",
       "GetGuildSiegeBaseDefenseUnitListPreset",
+      "GetGuildSiegeDefenseDeckByWizardId",
+      "GetGuildSiegeDefenseDeckListAlly",
       "GetGuildSiegeAttackUnitListInBattle",
+      "GetGuildSiegeAttackUnitInfoInBattle",
       "GetGuildSiegeBattleLog",
+      "GetGuildSiegeBattleLogByWizardId",
+      "GetGuildSiegeBattleLogByDeckId",
     ];
 
     for (const command of commands) {
@@ -107,18 +123,331 @@ module.exports = {
     return [];
   },
 
+  unitIds(value) {
+    return this.asArray(value)
+      .map((item) => {
+        if (item && typeof item === "object") {
+          return this.num(item.unit_master_id ?? item.master ?? item.unit_master ?? item.id);
+        }
+        return this.num(item);
+      })
+      .filter((id) => Number.isInteger(id) && id > 0);
+  },
+
+  /**
+   * 遊戲的 view_battle_deck_info：index 0 = 進攻隊、index 1 = 防守隊。
+   * 新舊客戶端可能用陣列或 { "0": [...], "1": [...] } 物件表示。
+   * 只回傳兩隊都齊全的紀錄；防禦紀錄（log_type 2）通常只有 index 1。
+   */
+  viewDecks(row) {
+    const view = row && row.view_battle_deck_info;
+    if (!view) return null;
+    const pick = (index) => {
+      if (Array.isArray(view)) return this.unitIds(view[index]);
+      if (view && typeof view === "object") return this.unitIds(view[String(index)]);
+      return [];
+    };
+    const counter = pick(0);
+    const defense = pick(1);
+    if (defense.length !== 3 || counter.length < 1) return null;
+    return { counter, defense };
+  },
+
+  /** 登入封包包含完整 unit_list（含符文 / 神器），直接快取起來做符礦快照 */
+  ingestAccount(proxy, resp) {
+    const wizardId = this.num(resp.wizard_info?.wizard_id);
+    const units = this.asArray(resp.unit_list);
+    if (!wizardId || units.length === 0) return;
+    this.ctx.viewerWizardId = wizardId;
+    this.ctx.account = {
+      wizardId,
+      capturedAt: this.num(resp.tvalue) || Math.floor(Date.now() / 1000),
+      source: "login",
+      units,
+    };
+    this.log(proxy, "debug", `已快取帳號存檔（${units.length} 隻魔靈），據點戰可附上符礦快照`);
+  },
+
+  /**
+   * 沒收到 HubUserLogin（例如中途才開 SWEX）時，改讀 SWEX 寫出的
+   * `<玩家名稱>-<wizard_id>.json`，取最新的一份。
+   */
+  ensureAccount(proxy, config) {
+    if (this.ctx.account) return this.ctx.account;
+    const filesPath = config?.Config?.App?.filesPath || "";
+    const wizardId = this.ctx.viewerWizardId;
+    if (!filesPath || !wizardId) return null;
+    try {
+      const suffix = `-${wizardId}.json`;
+      let best = null;
+      for (const name of fs.readdirSync(filesPath)) {
+        if (!name.endsWith(suffix)) continue;
+        const full = path.join(filesPath, name);
+        const stat = fs.statSync(full);
+        if (!best || stat.mtimeMs > best.mtimeMs) best = { full, mtimeMs: stat.mtimeMs };
+      }
+      if (!best) return null;
+      const raw = JSON.parse(fs.readFileSync(best.full, "utf8"));
+      const units = this.asArray(raw.unit_list);
+      if (units.length === 0) return null;
+      this.ctx.account = {
+        wizardId,
+        capturedAt: Math.floor(best.mtimeMs / 1000),
+        source: "save",
+        units,
+      };
+      this.log(proxy, "debug", `已讀取存檔做符礦快照：${path.basename(best.full)}`);
+      return this.ctx.account;
+    } catch (err) {
+      this.log(proxy, "debug", `讀取存檔失敗，這次不附符礦：${err.message || err}`);
+      return null;
+    }
+  },
+
+  /** 只保留顯示符礦需要的欄位，避免把整份 10MB 存檔塞進上傳資料 */
+  slimUnit(unit) {
+    return {
+      unit_id: this.num(unit.unit_id),
+      unit_master_id: this.num(unit.unit_master_id),
+      unit_level: this.num(unit.unit_level),
+      class: this.num(unit.class),
+      con: this.num(unit.con),
+      atk: this.num(unit.atk),
+      def: this.num(unit.def),
+      spd: this.num(unit.spd),
+      resist: this.num(unit.resist),
+      accuracy: this.num(unit.accuracy),
+      critical_rate: this.num(unit.critical_rate),
+      critical_damage: this.num(unit.critical_damage),
+      skills: this.asArray(unit.skills),
+      runes: this.asArray(unit.runes).map((r) => ({
+        rune_id: this.num(r.rune_id),
+        slot_no: this.num(r.slot_no),
+        rank: this.num(r.rank),
+        class: this.num(r.class),
+        set_id: this.num(r.set_id),
+        upgrade_limit: this.num(r.upgrade_limit),
+        upgrade_curr: this.num(r.upgrade_curr),
+        pri_eff: this.asArray(r.pri_eff),
+        prefix_eff: this.asArray(r.prefix_eff),
+        sec_eff: this.asArray(r.sec_eff),
+        ancient: Boolean(r.ancient),
+      })),
+      artifacts: this.asArray(unit.artifacts).map((a) => ({
+        rid: this.num(a.rid ?? a.artifact_id),
+        type: this.num(a.type),
+        attribute: this.num(a.attribute),
+        unit_style: this.num(a.unit_style),
+        pri_effect: this.asArray(a.pri_effect),
+        sec_effects: this.asArray(a.sec_effects),
+        level: this.num(a.level),
+        rank: this.num(a.rank),
+        natural_rank: this.num(a.natural_rank),
+        locked: Boolean(a.locked),
+      })),
+    };
+  },
+
+  /**
+   * 依進攻隊的 master id 找帳號裡的魔靈。
+   * 戰鬥紀錄只有 master id；同一隻有多個副本時，先挑符文最多、
+   * 等級最高的一隻，並用 ambiguous 標記讓前端知道不一定是實際那隻。
+   */
+  buildSnapshot(proxy, config, masters) {
+    const account = this.ensureAccount(proxy, config);
+    if (!account) return null;
+    const units = this.asArray(account.units);
+    const picked = [];
+    for (const master of masters) {
+      const matches = units.filter((unit) => this.num(unit.unit_master_id) === master);
+      if (matches.length === 0) continue;
+      matches.sort((a, b) => {
+        const runeDiff = this.asArray(b.runes).length - this.asArray(a.runes).length;
+        if (runeDiff) return runeDiff;
+        const levelDiff = this.num(b.unit_level) - this.num(a.unit_level);
+        if (levelDiff) return levelDiff;
+        return this.num(a.unit_id) - this.num(b.unit_id);
+      });
+      const unit = matches[0];
+      picked.push({
+        master,
+        copies: matches.length,
+        ambiguous: matches.length > 1,
+        unit: this.slimUnit(unit),
+      });
+    }
+    if (picked.length === 0) return null;
+    return {
+      capturedAt: account.capturedAt,
+      source: account.source,
+      units: picked,
+    };
+  },
+
+  /** 由封包裡的完整 unit 物件建立快照（符文 / 神器都在 unit.runes / unit.artifacts） */
+  snapshotFromUnits(units, source, capturedAt) {
+    const list = this.asArray(units).filter((unit) => unit && this.num(unit.unit_master_id));
+    if (list.length === 0) return null;
+    // 敵方防守的 unit_info 有時只有基本資料、runes / artifacts 是空陣列；
+    // 這種就不要存成「空符礦」，避免介面顯示錯誤。
+    const hasGear = list.some(
+      (unit) => this.asArray(unit.runes).length > 0 || this.asArray(unit.artifacts).length > 0,
+    );
+    if (!hasGear) return null;
+    return {
+      capturedAt: capturedAt || Math.floor(Date.now() / 1000),
+      source,
+      units: list.slice(0, 3).map((unit) => ({
+        master: this.num(unit.unit_master_id),
+        copies: 1,
+        ambiguous: false,
+        unit: this.slimUnit(unit),
+      })),
+    };
+  },
+
+  loadBuildCache(config) {
+    const filesPath = config?.Config?.App?.filesPath || "";
+    if (!filesPath) return [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(filesPath, "swtick-build-cache.json"), "utf8"));
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((row) => row && row.key && row.wizardId && row.snapshot && Array.isArray(row.snapshot.units))
+        .slice(0, 300);
+    } catch {
+      return [];
+    }
+  },
+
+  saveBuildCache(config) {
+    const filesPath = config?.Config?.App?.filesPath || "";
+    if (!filesPath) return;
+    try {
+      fs.writeFileSync(
+        path.join(filesPath, "swtick-build-cache.json"),
+        JSON.stringify(this.ctx.builds.slice(0, 300)),
+        "utf8",
+      );
+    } catch {
+      /* 快取寫入失敗不影響上傳 */
+    }
+  },
+
+  /** 依 wizard_id + 三個 master id 記住一份快照，之後戰報出現同一隊時直接補上 */
+  storeBuild(proxy, config, wizardId, snapshot) {
+    if (this.cfg(config).snapshotBuilds === false) return;
+    if (!wizardId || !snapshot || snapshot.units.length === 0) return;
+    const masters = snapshot.units.map((unit) => unit.master).sort((a, b) => a - b).join("-");
+    const key = `${wizardId}|${masters}`;
+    const existingIndex = this.ctx.builds.findIndex((row) => row.key === key);
+    if (existingIndex >= 0) {
+      const existing = this.ctx.builds[existingIndex];
+      if (existing.snapshot.capturedAt > snapshot.capturedAt) return;
+      this.ctx.builds.splice(existingIndex, 1);
+    }
+    this.ctx.builds.unshift({ key, wizardId, snapshot });
+    this.ctx.builds = this.ctx.builds.slice(0, 300);
+    this.saveBuildCache(config);
+    this.log(proxy, "debug", `已記錄符礦快照：${wizardId}（${snapshot.source}）`);
+    this.retryRecentBuilds(proxy, config);
+  },
+
+  findBuild(wizardId, masters) {
+    const list = this.asArray(masters).map((id) => this.num(id)).filter((id) => id > 0);
+    if (!wizardId || list.length === 0) return null;
+    const key = `${wizardId}|${list.sort((a, b) => a - b).join("-")}`;
+    return this.ctx.builds.find((row) => row.key === key)?.snapshot || null;
+  },
+
+  /** 把已知的符礦快照補到戰鬥紀錄；自己的紀錄最後才用本機存檔推測 */
+  attachBuilds(proxy, config, battle) {
+    if (!battle) return;
+    if (!battle.counter_builds) {
+      const cached = this.findBuild(battle.wizard_id, battle.counter?.units || []);
+      if (cached) battle.counter_builds = cached;
+      else if (battle.wizard_id === this.ctx.viewerWizardId && battle.counter?.units?.length) {
+        const saved = this.buildSnapshot(proxy, config, battle.counter.units);
+        if (saved) battle.counter_builds = saved;
+      }
+    }
+    if (!battle.defense_builds) {
+      const cached = this.findBuild(battle.opp_wizard_id, battle.defense?.units || []);
+      if (cached) battle.defense_builds = cached;
+    }
+  },
+
+  rememberBattle(battle) {
+    if (!battle) return;
+    const key = this.battleKeyOf(battle);
+    const index = this.ctx.recentBattles.findIndex((row) => this.battleKeyOf(row) === key);
+    if (index >= 0) this.ctx.recentBattles.splice(index, 1);
+    this.ctx.recentBattles.unshift(battle);
+    if (this.ctx.recentBattles.length > 500) this.ctx.recentBattles.pop();
+  },
+
+  /** 先開戰報、之後才在遊戲裡查看隊伍符礦時，補上快照並重新上傳 */
+  retryRecentBuilds(proxy, config) {
+    if (this.cfg(config).snapshotBuilds === false) return;
+    let count = 0;
+    for (const battle of [...this.ctx.recentBattles]) {
+      const before = Boolean(battle.counter_builds) + Boolean(battle.defense_builds);
+      this.attachBuilds(proxy, config, battle);
+      const after = Boolean(battle.counter_builds) + Boolean(battle.defense_builds);
+      if (after > before) {
+        this.ctx.seen.delete(this.battleKeyOf(battle));
+        this.send(proxy, config, battle);
+        count++;
+      }
+    }
+    if (count > 0) this.log(proxy, "debug", `已補上 ${count} 場據點戰符礦快照，重新上傳`);
+  },
+
+  /** 遊戲內攻擊隊伍：response 的 target_unit_info 是 3 隻完整魔靈（含符文 / 神器） */
+  ingestAttackUnitInfo(proxy, config, req, resp) {
+    const units = this.asArray(resp.target_unit_info);
+    if (units.length === 0) return;
+    const wizardId = this.num(units[0]?.wizard_id) || this.num(req.target_wizard_id);
+    const snapshot = this.snapshotFromUnits(units, "attack-view", this.num(resp.tvalue));
+    if (snapshot) this.storeBuild(proxy, config, wizardId, snapshot);
+  },
+
+  /** 遊戲內隊友防守：defense_deck_list 每個 deck 的 target_unit_info 也是完整魔靈 */
+  ingestDefenseAlly(proxy, config, resp) {
+    const decks = resp.defense_deck_list;
+    const list = Array.isArray(decks) ? decks : Object.values(decks || {});
+    for (const deck of list) {
+      const units = this.asArray(deck?.target_unit_info);
+      if (units.length === 0) continue;
+      const wizardId = this.num(units[0]?.wizard_id);
+      const snapshot = this.snapshotFromUnits(units, "defense-view", this.num(resp.tvalue));
+      if (snapshot) this.storeBuild(proxy, config, wizardId, snapshot);
+    }
+  },
+
   process(command, proxy, config, req, resp) {
     if (this.num(req.wizard_id)) this.ctx.viewerWizardId = this.num(req.wizard_id);
     const actual = resp.command || req.command || command;
+    if (actual === "HubUserLogin" || actual === "GuestLogin") return this.ingestAccount(proxy, resp);
     if (actual === "GetGuildSiegeMatchupInfo" || actual === "GetGuildSiegeMatchupInfoForFinished") return this.ingestContext(resp);
     if (actual === "GetGuildSiegeRankingInfo") return this.ingestRanking(resp);
     if (actual === "BattleGuildSiegeStart_v2") return this.startBattle(proxy, config, resp);
     if (actual === "BattleGuildSiegeResult") return this.finishBattle(proxy, config, req, resp);
     if (actual === "getGuildSiegeMatchBattleLogSummary_v2") return this.ingestSummary(proxy, config, resp);
     if (actual === "SetGuildSiegeBattleReplayData") return this.ingestReplay(proxy, config, req, resp);
-    if (actual === "GetGuildSiegeBaseDefenseUnitList" || actual === "GetGuildSiegeBaseDefenseUnitListPreset") return this.ingestDefenseList(proxy, config, req, resp);
+    if (
+      actual === "GetGuildSiegeBaseDefenseUnitList" ||
+      actual === "GetGuildSiegeBaseDefenseUnitListPreset" ||
+      actual === "GetGuildSiegeDefenseDeckByWizardId"
+    ) return this.ingestDefenseList(proxy, config, req, resp);
     if (actual === "GetGuildSiegeAttackUnitListInBattle") return this.ingestAttackList(proxy, config, req, resp);
-    if (actual === "GetGuildSiegeBattleLog") return this.ingestBattleLog(proxy, config, req, resp);
+    if (actual === "GetGuildSiegeAttackUnitInfoInBattle") return this.ingestAttackUnitInfo(proxy, config, req, resp);
+    if (actual === "GetGuildSiegeDefenseDeckListAlly") return this.ingestDefenseAlly(proxy, config, resp);
+    if (
+      actual === "GetGuildSiegeBattleLog" ||
+      actual === "GetGuildSiegeBattleLogByWizardId" ||
+      actual === "GetGuildSiegeBattleLogByDeckId"
+    ) return this.ingestBattleLog(proxy, config, req, resp);
   },
 
   ingestContext(resp) {
@@ -169,19 +498,27 @@ module.exports = {
     const wizardName = this.text(resp.wizard_info?.wizard_name);
     if (wizardId && wizardName) ctx.wizardNames.set(wizardId, wizardName);
 
-    const counter = this.asArray(resp.guildsiege_my_unit_list)
+    const myUnits = this.asArray(resp.guildsiege_my_unit_list);
+    const counter = myUnits
       .map((unit) => this.num(unit.unit_master_id))
       .filter((id) => id > 0);
     const oppRows = this.asArray(resp.guildsiege_opp_unit_list);
-    const defense = oppRows
-      .map((unit) => this.num(unit?.unit_info?.unit_master_id))
+    const oppUnits = oppRows.map((row) => row?.unit_info).filter(Boolean);
+    const defense = oppUnits
+      .map((unit) => this.num(unit.unit_master_id))
       .filter((id) => id > 0);
     if (counter.length !== 3 || defense.length !== 3) return;
 
-    const oppWizardId = this.num(oppRows[0]?.unit_info?.wizard_id);
+    const oppWizardId =
+      this.num(oppUnits[0]?.wizard_id) || this.num(oppRows[0]?.unit_info?.wizard_id);
     const guildId = ctx.wizardGuild.get(wizardId) || 0;
     const oppGuildId = ctx.wizardGuild.get(oppWizardId) || 0;
     const battleKey = this.text(resp.battle_key);
+    const capturedAt = this.num(resp.tvalue) || Math.floor(Date.now() / 1000);
+    const counterBuilds = this.snapshotFromUnits(myUnits, "battle-start", capturedAt);
+    const defenseBuilds = this.snapshotFromUnits(oppUnits, "battle-start", capturedAt);
+    if (counterBuilds) this.storeBuild(proxy, config, wizardId, counterBuilds);
+    if (defenseBuilds) this.storeBuild(proxy, config, oppWizardId, defenseBuilds);
     const battle = {
       battleType: "Siege",
       wizard_id: wizardId,
@@ -193,12 +530,14 @@ module.exports = {
       opp_wizard_id: oppWizardId,
       opp_wizard_name: ctx.wizardNames.get(oppWizardId) || "",
       battleKey,
-      battleStartTime: this.num(resp.tvalue),
+      battleStartTime: capturedAt,
       battleDateTime: 0,
       win_lose: 0,
       battleRank: ctx.guildRatings.get(guildId) || 0,
       defense: { units: defense },
       counter: { units: counter },
+      ...(counterBuilds ? { counter_builds: counterBuilds } : {}),
+      ...(defenseBuilds ? { defense_builds: defenseBuilds } : {}),
       resolved: false,
     };
     ctx.pending.push(battle);
@@ -275,15 +614,33 @@ module.exports = {
     });
   },
 
-  /** 遊戲內「據點防守」頁：先記住每個防守隊與最近一次被攻擊的時間 */
+  /**
+   * 遊戲內「據點防守」頁：記住每個防守隊。
+   * 實際客戶端會送 GetGuildSiegeDefenseDeckByWizardId（不是 BaseDefenseUnitList），
+   * 這個回應用 defense_assign_list 告訴我們每個 deck 放在哪個 base。
+   */
   ingestDefenseList(proxy, config, req, resp) {
     const ctx = this.ctx;
-    const baseId = this.num(req.base_number);
+    const requestBaseId = this.num(req.base_number);
     const deckStatus = this.asArray(resp.defense_deck_status_list);
+    const baseByDeck = new Map();
+    for (const row of this.asArray(resp.defense_assign_list)) {
+      const deckId = this.num(row.deck_id);
+      const baseId = this.num(row.base_number);
+      if (deckId && baseId) baseByDeck.set(deckId, baseId);
+    }
+    for (const wizard of this.asArray(resp.wizard_info_list)) {
+      const id = this.num(wizard.wizard_id);
+      const guildId = this.num(wizard.guild_id);
+      if (!id) continue;
+      if (wizard.wizard_name) ctx.wizardNames.set(id, String(wizard.wizard_name));
+      if (guildId) ctx.wizardGuild.set(id, guildId);
+    }
     for (const deck of this.asArray(resp.defense_deck_list)) {
       const deckId = this.num(deck.deck_id);
       const wizardId = this.num(deck.wizard_id);
       if (!deckId || !wizardId) continue;
+      const baseId = baseByDeck.get(deckId) || requestBaseId;
       const units = this.asArray(resp.defense_unit_list)
         .filter((unit) => this.num(unit.deck_id) === deckId && unit.unit_info)
         .map((unit) => ({
@@ -297,7 +654,7 @@ module.exports = {
       const status = deckStatus.find((row) => this.num(row.deck_id) === deckId);
       const attackWizardId = this.num(status?.attack_wizard_id);
       const battleStartTime = this.num(status?.battle_start_time);
-      const key = `${deckId}:${attackWizardId}:${battleStartTime}`;
+      const key = `${deckId}:${wizardId}:${units.map((unit) => unit.unique).join("-")}`;
       if (ctx.observerDefenses.some((row) => row.key === key)) continue;
       ctx.observerDefenses.push({
         key,
@@ -347,85 +704,143 @@ module.exports = {
     }
   },
 
-  /** 遊戲內「據點戰紀錄」：把防守隊、進攻隊與勝負配對成 3MDC 紀錄 */
+  /**
+   * 遊戲內「據點戰紀錄」：優先直接使用 view_battle_deck_info 的雙方隊伍。
+   * 這是實際客戶端唯一穩定會送的據點戰紀錄封包（log_type 1 = 我方進攻、
+   * log_type 2 = 我方防守），舊的觀察名單配對只在沒有 view 資料時當後備。
+   */
   ingestBattleLog(proxy, config, req, resp) {
     const ctx = this.ctx;
     const logType = this.num(resp.log_type ?? req.log_type);
-    if (logType && logType !== 1) return;
     const viewerGuildId = ctx.wizardGuild.get(ctx.viewerWizardId) || 0;
+    const found = [];
 
-    for (const group of this.asArray(resp.log_list)) {
+    for (const rawGroup of this.asArray(resp.log_list)) {
+      const group = rawGroup || {};
+      for (const guild of this.asArray(group.guild_info_list)) {
+        const id = this.num(guild.guild_id);
+        if (!id) continue;
+        if (guild.guild_name) ctx.guildNames.set(id, String(guild.guild_name));
+        const rating = this.num(guild.rating_id);
+        if (rating) ctx.guildRatings.set(id, rating);
+      }
+
       for (const row of this.asArray(group.battle_log_list)) {
-        const baseNumber = this.num(row.base_number);
-        const attackWizardId = this.num(row.wizard_id);
-        const defenseWizardId = this.num(row.opp_wizard_id);
         const timestamp = this.num(row.log_timestamp);
         if (!timestamp) continue;
+        const baseNumber = this.num(row.base_number);
+        // log_type 1：wizard_id = 進攻方；log_type 2：wizard_id = 防守方
+        const defenseSideIsRow = logType === 2;
+        const attackWizardId = this.num(defenseSideIsRow ? row.opp_wizard_id : row.wizard_id);
+        const defenseWizardId = this.num(defenseSideIsRow ? row.wizard_id : row.opp_wizard_id);
+        const attackGuildId = this.num(defenseSideIsRow ? row.opp_guild_id : row.guild_id);
+        const defenseGuildId = this.num(defenseSideIsRow ? row.guild_id : row.opp_guild_id);
+        const attackWizardName = this.text(defenseSideIsRow ? row.opp_wizard_name : row.wizard_name);
+        const defenseWizardName = this.text(defenseSideIsRow ? row.wizard_name : row.opp_wizard_name);
+        const attackGuildName = this.text(defenseSideIsRow ? row.opp_guild_name : row.guild_name);
+        const defenseGuildName = this.text(defenseSideIsRow ? row.guild_name : row.opp_guild_name);
 
-        const defense = ctx.observerDefenses.find((item) =>
-          item.baseId === baseNumber &&
-          item.wizardId === defenseWizardId
-        );
-        if (!defense) continue;
+        const view = this.viewDecks(row);
+        let defenseUnits = view ? view.defense : [];
+        let counterUnits = view ? view.counter : [];
+        let observerDefense = null;
+        let observerAttack = null;
 
-        const attack = ctx.observerAttacks.find((item) =>
-          item.attackWizardId === attackWizardId &&
-          item.deckId === defense.deckId &&
-          (!defense.battleStartTime || item.battleStartTime > defense.battleStartTime) &&
-          (!item.battleStartTime || item.battleStartTime < timestamp)
-        );
-        if (!attack) continue;
+        if (defenseUnits.length !== 3 || counterUnits.length < 1) {
+          // 後備：舊客戶端沒有 view_battle_deck_info，只能用看過的防守 / 進攻隊伍配對
+          observerDefense = ctx.observerDefenses.find((item) =>
+            item.baseId === baseNumber &&
+            item.wizardId === defenseWizardId
+          );
+          if (!observerDefense) continue;
+          observerAttack = ctx.observerAttacks.find((item) =>
+            item.attackWizardId === attackWizardId &&
+            item.deckId === observerDefense.deckId &&
+            (!observerDefense.battleStartTime || item.battleStartTime > observerDefense.battleStartTime) &&
+            (!item.battleStartTime || item.battleStartTime < timestamp)
+          );
+          if (!observerAttack) continue;
+          defenseUnits = observerDefense.units;
+          counterUnits = observerAttack.units;
+        }
 
-        const attackerGuildId = ctx.wizardGuild.get(attackWizardId) || 0;
-        const defenderGuildId = ctx.wizardGuild.get(defenseWizardId) || viewerGuildId;
-        const battle = {
-          battleType: "SiegeObserver",
+        found.push({
+          battleType: defenseSideIsRow ? "SiegeObserver" : "Siege",
           wizard_id: attackWizardId,
-          wizard_name: attack.attackWizardName || ctx.wizardNames.get(attackWizardId) || "",
-          guild_id: attackerGuildId,
-          guild_name: ctx.guildNames.get(attackerGuildId) || "",
-          opp_guild_id: defenderGuildId,
-          opp_guild_name: ctx.guildNames.get(defenderGuildId) || "",
+          wizard_name: attackWizardName || ctx.wizardNames.get(attackWizardId) || "",
+          guild_id: attackGuildId,
+          guild_name: attackGuildName || ctx.guildNames.get(attackGuildId) || "",
+          opp_guild_id: defenseGuildId,
+          opp_guild_name: defenseGuildName || ctx.guildNames.get(defenseGuildId) || "",
           opp_wizard_id: defenseWizardId,
-          opp_wizard_name: ctx.wizardNames.get(defenseWizardId) || "",
-          battleKey: `${attackWizardId}:${timestamp}:${defense.deckId}`,
-          battleStartTime: defense.battleStartTime || attack.battleStartTime || 0,
+          opp_wizard_name: defenseWizardName || ctx.wizardNames.get(defenseWizardId) || "",
+          battleKey: [
+            this.num(row.siege_id),
+            this.num(row.match_id),
+            this.num(row.log_id) || timestamp,
+            baseNumber,
+          ].join(":"),
+          battleStartTime: timestamp,
           battleDateTime: timestamp,
           win_lose: this.num(row.win_lose) === 1 ? 1 : 0,
-          battleRank: ctx.guildRatings.get(viewerGuildId) || ctx.guildRatings.get(attackerGuildId) || 0,
-          defense: { units: defense.units },
-          counter: { units: attack.units },
-        };
-        this.send(proxy, config, battle);
+          battleRank: ctx.guildRatings.get(attackGuildId) || ctx.guildRatings.get(viewerGuildId) || 0,
+          defense: { units: defenseUnits },
+          counter: { units: counterUnits },
+        });
 
         // 同一場只配對一次；進攻方勝利代表這個防守隊已被攻破
-        const attackIndex = ctx.observerAttacks.indexOf(attack);
-        if (attackIndex >= 0) ctx.observerAttacks.splice(attackIndex, 1);
-        if (this.num(row.win_lose) === 1) {
-          const defenseIndex = ctx.observerDefenses.indexOf(defense);
+        if (observerAttack) {
+          const attackIndex = ctx.observerAttacks.indexOf(observerAttack);
+          if (attackIndex >= 0) ctx.observerAttacks.splice(attackIndex, 1);
+        }
+        if (observerDefense && this.num(row.win_lose) === 1) {
+          const defenseIndex = ctx.observerDefenses.indexOf(observerDefense);
           if (defenseIndex >= 0) ctx.observerDefenses.splice(defenseIndex, 1);
         }
       }
     }
+
+    if (found.length) this.sendMany(proxy, config, found);
   },
 
-  send(proxy, config, battle) {
-    if (!battle) return;
-    const key = [
+  battleKeyOf(battle) {
+    return [
       battle.battleType,
       battle.wizard_id,
       battle.battleKey || battle.battleDateTime,
       battle.counter?.units?.join("-"),
       battle.defense?.units?.join("-"),
     ].join("|");
-    if (this.ctx.seen.has(key)) return;
-    this.ctx.seen.add(key);
+  },
 
-    if (this.cfg(config).saveToFile) this.writeFile(proxy, config, battle);
+  send(proxy, config, battle) {
+    if (battle) this.sendMany(proxy, config, [battle]);
+  },
 
+  /** 一次把同一份戰報裡的多場紀錄批次上傳，避免一次開戰報就打出幾十個請求 */
+  sendMany(proxy, config, battles) {
     const opts = this.cfg(config);
     const site = this.text(opts.siteURL).replace(/\/+$/, "");
     const token = this.text(opts.token);
+    const fresh = [];
+
+    for (const battle of battles) {
+      if (!battle) continue;
+      const key = this.battleKeyOf(battle);
+      if (this.ctx.seen.has(key)) continue;
+      if (opts.snapshotBuilds === false) {
+        delete battle.counter_builds;
+        delete battle.defense_builds;
+      } else {
+        // 先找遊戲封包看到 / 戰鬥開始時的符礦；自己的紀錄最後才用本機存檔推測
+        this.attachBuilds(proxy, config, battle);
+      }
+      this.rememberBattle(battle);
+      if (opts.saveToFile) this.writeFile(proxy, config, battle);
+      fresh.push({ key, battle });
+    }
+    if (fresh.length === 0) return;
+
     if (!site || !token) {
       if (!this.ctx.warned) {
         this.ctx.warned = true;
@@ -434,26 +849,43 @@ module.exports = {
       return;
     }
 
-    const payload = {
-      battles: [
-        {
-          command: "3MDCBattleLog",
-          ...battle,
-          win_lose: battle.win_lose ? 1 : 0,
-        },
-      ],
-    };
-    this.post(`${site}/api/siege/battles`, token, payload, (err, status, body) => {
-      if (err) {
-        this.log(proxy, "error", `上傳失敗：${err.message || err}`);
-        return;
-      }
-      if (status >= 200 && status < 300) {
-        this.log(proxy, "success", `已上傳據點戰紀錄（${this.text(battle.wizard_name) || battle.wizard_id}）`);
-      } else {
-        this.log(proxy, "error", `上傳失敗：HTTP ${status} ${body || ""}`.trim());
-      }
+    const bodyOf = (items) => ({
+      battles: items.map(({ battle }) => ({
+        command: "3MDCBattleLog",
+        ...battle,
+        win_lose: battle.win_lose ? 1 : 0,
+      })),
     });
+
+    // 多了符礦快照後資料量會變大；依實際 JSON 大小切批，避免超過伺服器 1.5MB 限制
+    const chunks = [];
+    let current = [];
+    for (const item of fresh) {
+      const test = [...current, item];
+      if (current.length > 0 && Buffer.byteLength(JSON.stringify(bodyOf(test))) > 1_200_000) {
+        chunks.push(current);
+        current = [item];
+      } else {
+        current = test;
+      }
+    }
+    if (current.length > 0) chunks.push(current);
+
+    for (const chunk of chunks) {
+      this.post(`${site}/api/siege/battles`, token, bodyOf(chunk), (err, status, body) => {
+        if (err) {
+          this.log(proxy, "error", `上傳失敗：${err.message || err}`);
+          return;
+        }
+        if (status >= 200 && status < 300) {
+          // 只有成功才記住，這樣稍後補上金鑰或暫時斷線時還能重試
+          for (const item of chunk) this.ctx.seen.add(item.key);
+          this.log(proxy, "success", `已上傳 ${chunk.length} 場據點戰紀錄`);
+        } else {
+          this.log(proxy, "error", `上傳失敗：HTTP ${status} ${body || ""}`.trim());
+        }
+      });
+    }
   },
 
   post(url, token, body, callback) {

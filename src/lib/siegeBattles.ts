@@ -11,6 +11,8 @@ import {
   mergeSiegeBattles,
   normalizeSiegeBattle,
   type SiegeBattle,
+  type SiegeBuildSnapshot,
+  type SiegeBuildSource,
 } from "./siegeBattleCore";
 
 export interface SiegeLogParseResult {
@@ -70,7 +72,7 @@ function collectBattleObjects(value: unknown, out: SiegeBattle[], depth = 0, see
   }
 }
 
-/** 解析 JSON 檔（3MDC 單場、陣列、SWGT 報告或我們的備份） */
+/** 解析 JSON 檔（3MDC 單場、陣列、SWGT 報告、原始據點戰報或我們的備份） */
 export function parseSiegeJson(textValue: string): SiegeBattle[] {
   let root: unknown;
   try {
@@ -80,6 +82,20 @@ export function parseSiegeJson(textValue: string): SiegeBattle[] {
   }
   const out: SiegeBattle[] = [];
   collectBattleObjects(root, out);
+
+  // 原始 GetGuildSiegeBattleLog 回應（新客戶端把雙方隊伍放在 view_battle_deck_info）
+  const wrapped = root as any;
+  const response = wrapped?.response ?? wrapped;
+  if (response && typeof response === "object" && (response.log_list || response.command === "GetGuildSiegeBattleLog")) {
+    const parser = new SiegeLogParser();
+    parser.ingest({
+      command: response.command || "GetGuildSiegeBattleLog",
+      request: wrapped?.request,
+      response,
+    });
+    out.push(...parser.result());
+  }
+
   return mergeSiegeBattles(out);
 }
 
@@ -129,6 +145,8 @@ class SiegeLogParser {
   private readonly pending: PendingBattle[] = [];
   private readonly observerDefenses: ObserverDefense[] = [];
   private readonly observerAttacks: ObserverAttack[] = [];
+  /** 從攻擊 / 防守隊伍詳情、戰鬥開始封包抓到的完整符礦快照 */
+  private readonly builds = new Map<string, SiegeBuildSnapshot>();
   private viewerWizardId = 0;
   blocks = 0;
 
@@ -139,7 +157,12 @@ class SiegeLogParser {
     this.commands[command] = (this.commands[command] ?? 0) + 1;
     if (num(block.request?.wizard_id)) this.viewerWizardId = num(block.request?.wizard_id);
 
-    if ((command === "GetGuildSiegeBaseDefenseUnitList" || command === "GetGuildSiegeBaseDefenseUnitListPreset") && block.response) {
+    if (
+      (command === "GetGuildSiegeBaseDefenseUnitList" ||
+        command === "GetGuildSiegeBaseDefenseUnitListPreset" ||
+        command === "GetGuildSiegeDefenseDeckByWizardId") &&
+      block.response
+    ) {
       this.ingestDefenseList(block.request, block.response);
       return;
     }
@@ -147,7 +170,20 @@ class SiegeLogParser {
       this.ingestAttackList(block.request, block.response);
       return;
     }
-    if (command === "GetGuildSiegeBattleLog" && block.response) {
+    if (command === "GetGuildSiegeAttackUnitInfoInBattle" && block.response) {
+      this.ingestAttackUnitInfo(block.request, block.response);
+      return;
+    }
+    if (command === "GetGuildSiegeDefenseDeckListAlly" && block.response) {
+      this.ingestDefenseAlly(block.response);
+      return;
+    }
+    if (
+      (command === "GetGuildSiegeBattleLog" ||
+        command === "GetGuildSiegeBattleLogByWizardId" ||
+        command === "GetGuildSiegeBattleLogByDeckId") &&
+      block.response
+    ) {
       this.ingestBattleLog(block.request, block.response);
       return;
     }
@@ -252,20 +288,26 @@ class SiegeLogParser {
     const wizardName = text(resp.wizard_info?.wizard_name);
     if (wizardId && wizardName) this.wizardNames.set(wizardId, wizardName);
 
-    const counter = asArray(resp.guildsiege_my_unit_list)
+    const myUnits = asArray(resp.guildsiege_my_unit_list) as any[];
+    const counter = myUnits
       .map((unit: any) => num(unit?.unit_master_id))
       .filter((id) => id > 0);
     const oppRows = asArray(resp.guildsiege_opp_unit_list) as any[];
-    const defense = oppRows
-      .map((unit: any) => num(unit?.unit_info?.unit_master_id))
+    const oppUnits = oppRows.map((unit: any) => unit?.unit_info).filter(Boolean);
+    const defense = oppUnits
+      .map((unit: any) => num(unit?.unit_master_id))
       .filter((id) => id > 0);
     if (counter.length !== 3 || defense.length !== 3) return;
 
-    const oppWizardId = num(oppRows[0]?.unit_info?.wizard_id);
+    const oppWizardId = num(oppUnits[0]?.wizard_id) || num(oppRows[0]?.unit_info?.wizard_id);
     const guildId = this.wizardGuild.get(wizardId) ?? 0;
     const oppGuildId = this.wizardGuild.get(oppWizardId) ?? 0;
     const rank = this.guildRatings.get(guildId) ?? 0;
-    const time = num(resp.tvalue);
+    const time = num(resp.tvalue) || Math.floor(Date.now() / 1000);
+    const counterBuilds = this.snapshotFromUnits(myUnits, "battle-start", time);
+    const defenseBuilds = this.snapshotFromUnits(oppUnits, "battle-start", time);
+    if (counterBuilds) this.cacheBuild(wizardId, counterBuilds);
+    if (defenseBuilds) this.cacheBuild(oppWizardId, defenseBuilds);
     const battle: PendingBattle = {
       uid: "",
       battleType: "Siege",
@@ -283,6 +325,8 @@ class SiegeLogParser {
       rank,
       defense,
       counter,
+      ...(counterBuilds ? { counterBuilds } : {}),
+      ...(defenseBuilds ? { defenseBuilds } : {}),
       resolved: false,
     };
     battle.uid = `${battle.battleType}|${battle.wizardId}|${battle.battleKey || battle.time}|${battle.defense.join("-")}|${battle.counter.join("-")}`;
@@ -366,23 +410,43 @@ class SiegeLogParser {
 
   /** 遊戲內據點防守頁：記住每個防守隊與最近一次被攻擊時間 */
   private ingestDefenseList(req: any, resp: any): void {
-    const baseId = num(req?.base_number);
+    const requestBaseId = num(req?.base_number);
     const statuses = asArray(resp.defense_deck_status_list);
+    const baseByDeck = new Map<number, number>();
+    for (const raw of asArray(resp.defense_assign_list)) {
+      const row = raw as any;
+      const deckId = num(row?.deck_id);
+      const baseId = num(row?.base_number);
+      if (deckId && baseId) baseByDeck.set(deckId, baseId);
+    }
+    for (const raw of asArray(resp.wizard_info_list)) {
+      const wizard = raw as any;
+      const id = num(wizard?.wizard_id);
+      const guildId = num(wizard?.guild_id);
+      if (!id) continue;
+      if (wizard.wizard_name) this.wizardNames.set(id, String(wizard.wizard_name));
+      if (guildId) this.wizardGuild.set(id, guildId);
+    }
     for (const raw of asArray(resp.defense_deck_list)) {
       const deck = raw as any;
       const deckId = num(deck.deck_id);
       const wizardId = num(deck.wizard_id);
       if (!deckId || !wizardId) continue;
+      const baseId = baseByDeck.get(deckId) || requestBaseId;
       const units = asArray(resp.defense_unit_list)
         .filter((unit: any) => num(unit?.deck_id) === deckId && unit?.unit_info)
-        .map((unit: any) => ({ pos: num(unit.pos_id), master: num(unit.unit_info.unit_master_id) }))
+        .map((unit: any) => ({
+          pos: num(unit.pos_id),
+          master: num(unit.unit_info.unit_master_id),
+          unique: num(unit.unit_info.unit_id),
+        }))
         .filter((unit) => unit.master > 0)
         .sort((a, b) => a.pos - b.pos);
       if (units.length !== 3) continue;
       const status = statuses.find((row: any) => num(row?.deck_id) === deckId) as any;
       const attackWizardId = num(status?.attack_wizard_id);
       const battleStartTime = num(status?.battle_start_time);
-      const key = `${deckId}:${attackWizardId}:${battleStartTime}`;
+      const key = `${deckId}:${wizardId}:${units.map((unit) => unit.unique).join("-")}`;
       if (this.observerDefenses.some((row) => row.key === key)) continue;
       this.observerDefenses.push({
         key,
@@ -426,65 +490,230 @@ class SiegeLogParser {
     }
   }
 
-  /** 遊戲內據點戰紀錄：把防守隊 / 進攻隊與勝負配對成紀錄 */
+  /**
+   * 遊戲內據點戰紀錄：優先直接用 view_battle_deck_info（index 0 = 進攻、index 1 = 防守）。
+   * log_type 1 = 我方進攻、log_type 2 = 我方防守。舊客戶端沒有 view 時才用觀察名單配對。
+   */
   private ingestBattleLog(req: any, resp: any): void {
     const logType = num(resp.log_type ?? req?.log_type);
-    if (logType && logType !== 1) return;
     const viewerGuildId = this.wizardGuild.get(this.viewerWizardId) ?? 0;
 
     for (const rawGroup of asArray(resp.log_list)) {
       const group = rawGroup as any;
+      for (const rawGuild of asArray(group.guild_info_list)) {
+        const guild = rawGuild as any;
+        const id = num(guild.guild_id);
+        if (!id) continue;
+        if (guild.guild_name) this.guildNames.set(id, String(guild.guild_name));
+        const rating = num(guild.rating_id);
+        if (rating) this.guildRatings.set(id, rating);
+      }
+
       for (const rawRow of asArray(group.battle_log_list)) {
         const row = rawRow as any;
         const baseNumber = num(row.base_number);
-        const attackWizardId = num(row.wizard_id);
-        const defenseWizardId = num(row.opp_wizard_id);
+        // log_type 1：wizard_id = 進攻方；log_type 2：wizard_id = 防守方
+        const defenseSideIsRow = logType === 2;
+        const attackWizardId = num(defenseSideIsRow ? row.opp_wizard_id : row.wizard_id);
+        const defenseWizardId = num(defenseSideIsRow ? row.wizard_id : row.opp_wizard_id);
+        const attackGuildId = num(defenseSideIsRow ? row.opp_guild_id : row.guild_id);
+        const defenseGuildId = num(defenseSideIsRow ? row.guild_id : row.opp_guild_id);
+        const attackWizardName = text(defenseSideIsRow ? row.opp_wizard_name : row.wizard_name);
+        const defenseWizardName = text(defenseSideIsRow ? row.wizard_name : row.opp_wizard_name);
+        const attackGuildName = text(defenseSideIsRow ? row.opp_guild_name : row.guild_name);
+        const defenseGuildName = text(defenseSideIsRow ? row.guild_name : row.opp_guild_name);
         const timestamp = num(row.log_timestamp);
         if (!timestamp) continue;
 
-        const defense = this.observerDefenses.find((item) =>
-          item.baseId === baseNumber && item.wizardId === defenseWizardId,
-        );
-        if (!defense) continue;
+        const view = this.viewDecks(row);
+        let defenseUnits = view ? view.defense : [];
+        let counterUnits = view ? view.counter : [];
+        let observerDefense: ObserverDefense | undefined;
+        let observerAttack: ObserverAttack | undefined;
 
-        const attack = this.observerAttacks.find((item) =>
-          item.attackWizardId === attackWizardId &&
-          item.deckId === defense.deckId &&
-          (!defense.battleStartTime || item.battleStartTime > defense.battleStartTime) &&
-          (!item.battleStartTime || item.battleStartTime < timestamp),
-        );
-        if (!attack) continue;
+        if (defenseUnits.length !== 3 || counterUnits.length < 1) {
+          observerDefense = this.observerDefenses.find((item) =>
+            item.baseId === baseNumber && item.wizardId === defenseWizardId,
+          );
+          if (!observerDefense) continue;
+          observerAttack = this.observerAttacks.find((item) =>
+            item.attackWizardId === attackWizardId &&
+            item.deckId === observerDefense!.deckId &&
+            (!observerDefense!.battleStartTime || item.battleStartTime > observerDefense!.battleStartTime) &&
+            (!item.battleStartTime || item.battleStartTime < timestamp),
+          );
+          if (!observerAttack) continue;
+          defenseUnits = observerDefense.units;
+          counterUnits = observerAttack.units;
+        }
 
-        const attackerGuildId = this.wizardGuild.get(attackWizardId) ?? 0;
-        const defenderGuildId = this.wizardGuild.get(defenseWizardId) ?? viewerGuildId;
+        const counterBuilds = this.getBuild(attackWizardId, counterUnits);
+        const defenseBuilds = this.getBuild(defenseWizardId, defenseUnits);
         this.remember({
           uid: "",
-          battleType: "SiegeObserver",
+          battleType: defenseSideIsRow ? "SiegeObserver" : "Siege",
           wizardId: attackWizardId,
-          wizardName: attack.attackWizardName || this.wizardNames.get(attackWizardId) || "",
-          guildId: attackerGuildId,
-          guildName: this.guildNames.get(attackerGuildId) ?? "",
-          oppGuildId: defenderGuildId,
-          oppGuildName: this.guildNames.get(defenderGuildId) ?? "",
+          wizardName: attackWizardName || this.wizardNames.get(attackWizardId) || "",
+          guildId: attackGuildId,
+          guildName: attackGuildName || this.guildNames.get(attackGuildId) || "",
+          oppGuildId: defenseGuildId,
+          oppGuildName: defenseGuildName || this.guildNames.get(defenseGuildId) || "",
           oppWizardId: defenseWizardId,
-          oppWizardName: this.wizardNames.get(defenseWizardId) ?? "",
-          battleKey: `${attackWizardId}:${timestamp}:${defense.deckId}`,
+          oppWizardName: defenseWizardName || this.wizardNames.get(defenseWizardId) || "",
+          battleKey: [num(row.siege_id), num(row.match_id), num(row.log_id) || timestamp, baseNumber].join(":"),
           time: timestamp,
           win: num(row.win_lose) === 1,
-          rank: this.guildRatings.get(viewerGuildId) ?? this.guildRatings.get(attackerGuildId) ?? 0,
-          defense: defense.units,
-          counter: attack.units,
+          rank:
+            this.guildRatings.get(attackGuildId) ??
+            this.guildRatings.get(viewerGuildId) ??
+            0,
+          defense: defenseUnits,
+          counter: counterUnits,
+          ...(counterBuilds ? { counterBuilds } : {}),
+          ...(defenseBuilds ? { defenseBuilds } : {}),
           resolved: true,
         } as PendingBattle);
 
-        const attackIndex = this.observerAttacks.indexOf(attack);
-        if (attackIndex >= 0) this.observerAttacks.splice(attackIndex, 1);
-        if (num(row.win_lose) === 1) {
-          const defenseIndex = this.observerDefenses.indexOf(defense);
+        if (observerAttack) {
+          const attackIndex = this.observerAttacks.indexOf(observerAttack);
+          if (attackIndex >= 0) this.observerAttacks.splice(attackIndex, 1);
+        }
+        if (observerDefense && num(row.win_lose) === 1) {
+          const defenseIndex = this.observerDefenses.indexOf(observerDefense);
           if (defenseIndex >= 0) this.observerDefenses.splice(defenseIndex, 1);
         }
       }
     }
+  }
+
+  /** 遊戲內攻擊隊伍詳情：target_unit_info 是 3 隻完整魔靈（含符文 / 神器） */
+  private ingestAttackUnitInfo(req: any, resp: any): void {
+    const units = asArray(resp.target_unit_info);
+    if (units.length === 0) return;
+    const first = units[0] as any;
+    const wizardId = num(first?.wizard_id) || num(req?.target_wizard_id);
+    const snapshot = this.snapshotFromUnits(units, "attack-view", num(resp.tvalue));
+    if (snapshot) this.cacheBuild(wizardId, snapshot);
+  }
+
+  /** 遊戲內隊友防守隊伍：defense_deck_list 每個 deck 的 target_unit_info */
+  private ingestDefenseAlly(resp: any): void {
+    const decks = resp.defense_deck_list;
+    const list = Array.isArray(decks) ? decks : Object.values(decks ?? {});
+    for (const deck of list as any[]) {
+      const units = asArray(deck?.target_unit_info);
+      if (units.length === 0) continue;
+      const first = units[0] as any;
+      const wizardId = num(first?.wizard_id);
+      const snapshot = this.snapshotFromUnits(units, "defense-view", num(resp.tvalue));
+      if (snapshot) this.cacheBuild(wizardId, snapshot);
+    }
+  }
+
+  private buildKey(wizardId: number, masters: number[]): string {
+    return `${wizardId}|${[...masters].sort((a, b) => a - b).join("-")}`;
+  }
+
+  private cacheBuild(wizardId: number, snapshot: SiegeBuildSnapshot): void {
+    if (!wizardId || snapshot.units.length === 0) return;
+    const key = this.buildKey(wizardId, snapshot.units.map((unit) => unit.master));
+    const existing = this.builds.get(key);
+    if (existing && existing.capturedAt > snapshot.capturedAt) return;
+    this.builds.set(key, snapshot);
+  }
+
+  private getBuild(wizardId: number, masters: number[]): SiegeBuildSnapshot | null {
+    if (!wizardId || masters.length === 0) return null;
+    return this.builds.get(this.buildKey(wizardId, masters)) ?? null;
+  }
+
+  private snapshotFromUnits(
+    units: any[],
+    source: SiegeBuildSource,
+    capturedAt: number,
+  ): SiegeBuildSnapshot | null {
+    const list = units.filter((unit) => unit && num(unit.unit_master_id));
+    if (list.length === 0) return null;
+    const hasGear = list.some(
+      (unit) => asArray(unit.runes).length > 0 || asArray(unit.artifacts).length > 0,
+    );
+    if (!hasGear) return null;
+    return {
+      capturedAt: capturedAt || Math.floor(Date.now() / 1000),
+      source,
+      units: list.slice(0, 3).map((unit) => ({
+        master: num(unit.unit_master_id),
+        copies: 1,
+        ambiguous: false,
+        unit: this.slimUnit(unit),
+      })),
+    };
+  }
+
+  /** 只保留顯示符礦需要的欄位，避免把整個 unit 物件塞進上傳資料 */
+  private slimUnit(unit: any): any {
+    return {
+      unit_id: num(unit.unit_id),
+      unit_master_id: num(unit.unit_master_id),
+      unit_level: num(unit.unit_level),
+      class: num(unit.class),
+      con: num(unit.con),
+      atk: num(unit.atk),
+      def: num(unit.def),
+      spd: num(unit.spd),
+      resist: num(unit.resist),
+      accuracy: num(unit.accuracy),
+      critical_rate: num(unit.critical_rate),
+      critical_damage: num(unit.critical_damage),
+      skills: asArray(unit.skills),
+      runes: asArray(unit.runes).map((r: any) => ({
+        rune_id: num(r.rune_id),
+        slot_no: num(r.slot_no),
+        rank: num(r.rank),
+        class: num(r.class),
+        set_id: num(r.set_id),
+        upgrade_limit: num(r.upgrade_limit),
+        upgrade_curr: num(r.upgrade_curr),
+        pri_eff: asArray(r.pri_eff),
+        prefix_eff: asArray(r.prefix_eff),
+        sec_eff: asArray(r.sec_eff),
+        ancient: Boolean(r.ancient),
+      })),
+      artifacts: asArray(unit.artifacts).map((a: any) => ({
+        rid: num(a.rid ?? a.artifact_id),
+        type: num(a.type),
+        attribute: num(a.attribute),
+        unit_style: num(a.unit_style),
+        pri_effect: asArray(a.pri_effect),
+        sec_effects: asArray(a.sec_effects),
+        level: num(a.level),
+        rank: num(a.rank),
+        natural_rank: num(a.natural_rank),
+        locked: Boolean(a.locked),
+      })),
+    };
+  }
+
+  /** 遊戲的 view_battle_deck_info：index 0 = 進攻隊、index 1 = 防守隊 */
+  private viewDecks(row: any): { counter: number[]; defense: number[] } | null {
+    const view = row?.view_battle_deck_info;
+    if (!view) return null;
+    const pick = (index: number): number[] => {
+      const raw = Array.isArray(view) ? view[index] : view?.[String(index)];
+      return asArray(raw)
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const unit = item as any;
+            return num(unit.unit_master_id ?? unit.master ?? unit.unit_master ?? unit.id);
+          }
+          return num(item);
+        })
+        .filter((id) => Number.isInteger(id) && id > 0);
+    };
+    const counter = pick(0);
+    const defense = pick(1);
+    if (defense.length !== 3 || counter.length < 1) return null;
+    return { counter, defense };
   }
 }
 

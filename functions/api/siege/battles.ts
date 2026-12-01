@@ -2,7 +2,7 @@ import type { Env } from "../../../server/env";
 import { bad, json, sameOrigin } from "../../../server/http";
 import { currentUser } from "../../../server/auth";
 import { normalizeBattleList, siegeUploader } from "../../../server/siege";
-import type { SiegeBattle } from "../../../src/lib/siegeBattleCore";
+import { normalizeBuildSnapshot, type SiegeBattle, type SiegeBuildSnapshot } from "../../../src/lib/siegeBattleCore";
 
 const MAX_BODY = 1_500_000;
 const MAX_BATCH = 500;
@@ -27,16 +27,32 @@ interface BattleRow {
   user_id: number;
 }
 
-function units(raw: string): number[] {
+/**
+ * counter_units 平常是 `[1,2,3]`；若外掛有附符礦快照，會存成
+ * `{ units: [1,2,3], builds: {...} }`。兩種格式都要能讀。
+ */
+function rowUnits(raw: string): { ids: number[]; builds: SiegeBuildSnapshot | null } {
   try {
     const value = JSON.parse(raw);
-    return Array.isArray(value) ? value.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (Array.isArray(value)) {
+      return { ids: value.map(Number).filter((n) => Number.isFinite(n) && n > 0), builds: null };
+    }
+    if (value && typeof value === "object") {
+      const row = value as { units?: unknown; builds?: unknown };
+      const ids = Array.isArray(row.units)
+        ? row.units.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+      return { ids, builds: normalizeBuildSnapshot(row.builds) };
+    }
   } catch {
-    return [];
+    /* ignore */
   }
+  return { ids: [], builds: null };
 }
 
 function rowToBattle(row: BattleRow): SiegeBattle {
+  const defense = rowUnits(row.defense_units);
+  const counter = rowUnits(row.counter_units);
   return {
     uid: row.battle_uid,
     battleType: row.battle_type,
@@ -52,8 +68,10 @@ function rowToBattle(row: BattleRow): SiegeBattle {
     time: Number(row.battle_time ?? 0),
     win: Number(row.win) === 1,
     rank: Number(row.battle_rank ?? 0),
-    defense: units(row.defense_units),
-    counter: units(row.counter_units),
+    defense: defense.ids,
+    counter: counter.ids,
+    counterBuilds: counter.builds,
+    defenseBuilds: defense.builds,
   };
 }
 
@@ -166,6 +184,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (battles.length > MAX_BATCH) return bad(413, `一次最多 ${MAX_BATCH} 場`);
 
   const now = Math.floor(Date.now() / 1000);
+  const unitsJson = (units: number[], builds: SiegeBuildSnapshot | null | undefined): string =>
+    builds ? JSON.stringify({ units, builds }) : JSON.stringify(units);
+  const counterUnits = (battle: SiegeBattle): string => unitsJson(battle.counter, battle.counterBuilds);
+  const defenseUnits = (battle: SiegeBattle): string => unitsJson(battle.defense, battle.defenseBuilds);
   const statements = battles.map((battle) =>
     env.DB.prepare(
       `INSERT OR IGNORE INTO siege_battles
@@ -189,8 +211,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       battle.time || now,
       battle.win ? 1 : 0,
       battle.rank || null,
-      JSON.stringify(battle.defense),
-      JSON.stringify(battle.counter),
+      defenseUnits(battle),
+      counterUnits(battle),
       now,
     ),
   );
@@ -204,7 +226,44 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         inserted += Number((result.meta as { changes?: number } | undefined)?.changes ?? 0);
       }
     }
-    return json({ ok: true, received: battles.length, inserted, duplicates: battles.length - inserted });
+
+    // 同一場可能先由其他公會成員上傳（沒有符礦），之後本人上傳才有快照。
+    // 只補「還沒有 builds」的舊紀錄，不覆蓋已存在的快照。
+    let buildsFilled = 0;
+    const buildUpdates = battles.flatMap((battle) => {
+      const updates = [];
+      if (battle.counterBuilds) {
+        updates.push(
+          env.DB.prepare(
+            `UPDATE siege_battles SET counter_units = ?2
+             WHERE battle_uid = ?1 AND counter_units NOT LIKE '%"builds"%'`,
+          ).bind(battle.uid, counterUnits(battle)),
+        );
+      }
+      if (battle.defenseBuilds) {
+        updates.push(
+          env.DB.prepare(
+            `UPDATE siege_battles SET defense_units = ?2
+             WHERE battle_uid = ?1 AND defense_units NOT LIKE '%"builds"%'`,
+          ).bind(battle.uid, defenseUnits(battle)),
+        );
+      }
+      return updates;
+    });
+    for (let i = 0; i < buildUpdates.length; i += 50) {
+      const results = await env.DB.batch(buildUpdates.slice(i, i + 50));
+      for (const result of results) {
+        buildsFilled += Number((result.meta as { changes?: number } | undefined)?.changes ?? 0);
+      }
+    }
+
+    return json({
+      ok: true,
+      received: battles.length,
+      inserted,
+      duplicates: battles.length - inserted,
+      buildsFilled,
+    });
   } catch (err) {
     console.error("upload siege battles failed", err instanceof Error ? err.message : err);
     return bad(502, "儲存據點戰紀錄失敗，請稍後再試");

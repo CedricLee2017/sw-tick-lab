@@ -5,6 +5,30 @@
  * 所以只能放純 JS / 型別，不要 import 任何瀏覽器或 Node 專屬 API。
  */
 
+/** 進攻隊其中一隻魔靈的配置快照（unit 是原始 SWEX unit 物件，含 runes / artifacts） */
+export interface SiegeBuildUnit {
+  master: number;
+  /** 同一個 master id 在帳號裡有幾個副本（戰鬥紀錄只有 master id，無法分辨是哪一隻） */
+  copies?: number;
+  ambiguous?: boolean;
+  unit: unknown;
+}
+
+export type SiegeBuildSource =
+  | "login"
+  | "save"
+  | "attack-view"
+  | "defense-view"
+  | "battle-start"
+  | "test-deck";
+
+export interface SiegeBuildSnapshot {
+  /** 快照時間（Unix 秒；登入 / 存檔 / 封包時間） */
+  capturedAt: number;
+  source: SiegeBuildSource;
+  units: SiegeBuildUnit[];
+}
+
 export interface SiegeBattle {
   /** 穩定識別碼：同一場戰鬥重複上傳時用來去重 */
   uid: string;
@@ -28,6 +52,10 @@ export interface SiegeBattle {
   defense: number[];
   /** 進攻方三隻魔靈的 master id */
   counter: number[];
+  /** 進攻隊的符礦快照 */
+  counterBuilds?: SiegeBuildSnapshot | null;
+  /** 防守隊的符礦快照 */
+  defenseBuilds?: SiegeBuildSnapshot | null;
 }
 
 export interface SiegeBattlePayload {
@@ -70,6 +98,10 @@ export interface SiegeBattlePayload {
   counter?: unknown;
   defense_units?: unknown;
   counter_units?: unknown;
+  counter_builds?: unknown;
+  defense_builds?: unknown;
+  counterBuilds?: unknown;
+  defenseBuilds?: unknown;
   [key: string]: unknown;
 }
 
@@ -103,6 +135,36 @@ function unitIds(value: unknown): number[] {
   )].slice(0, 6);
 }
 
+/** 只保留外掛送來的必要欄位，避免任意巨大 JSON 塞進 D1 */
+export function normalizeBuildSnapshot(value: unknown): SiegeBuildSnapshot | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as { capturedAt?: unknown; source?: unknown; units?: unknown };
+  const units: SiegeBuildUnit[] = [];
+  for (const item of asArray(raw.units).slice(0, 6)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const master = num(row.master);
+    if (!master || !row.unit || typeof row.unit !== "object") continue;
+    units.push({
+      master,
+      copies: Math.max(1, Math.floor(num(row.copies) || 1)),
+      ambiguous: Boolean(row.ambiguous),
+      unit: row.unit,
+    });
+  }
+  if (units.length === 0) return null;
+  const sources: SiegeBuildSource[] = ["login", "save", "attack-view", "defense-view", "battle-start", "test-deck"];
+  const source = sources.includes(raw.source as SiegeBuildSource) ? (raw.source as SiegeBuildSource) : "login";
+  const snapshot: SiegeBuildSnapshot = {
+    capturedAt: num(raw.capturedAt),
+    source,
+    units,
+  };
+  // 單場快照上限 120KB；超過就放棄快照，不影響戰鬥紀錄本身
+  if (JSON.stringify(snapshot).length > 120_000) return null;
+  return snapshot;
+}
+
 function timeSeconds(value: unknown): number {
   const n = num(value);
   if (!n) return 0;
@@ -125,6 +187,8 @@ export function normalizeSiegeBattle(value: unknown): SiegeBattle | null {
   const defense = unitIds(raw.defense ?? raw.defense_units);
   const counter = unitIds(raw.counter ?? raw.counter_units);
   if (defense.length !== 3 || counter.length < 1) return null;
+  const counterBuilds = normalizeBuildSnapshot(raw.counter_builds ?? raw.counterBuilds);
+  const defenseBuilds = normalizeBuildSnapshot(raw.defense_builds ?? raw.defenseBuilds);
 
   const battleType = text(raw.battleType ?? raw.battle_type) || "Siege";
   const wizardId = num(raw.wizard_id ?? raw.wizardId);
@@ -158,6 +222,8 @@ export function normalizeSiegeBattle(value: unknown): SiegeBattle | null {
     rank,
     defense,
     counter,
+    ...(counterBuilds ? { counterBuilds } : {}),
+    ...(defenseBuilds ? { defenseBuilds } : {}),
   };
   battle.uid = siegeBattleUid(battle);
   return battle;
@@ -182,7 +248,19 @@ export function mergeSiegeBattles(...lists: SiegeBattle[][]): SiegeBattle[] {
     for (const battle of list) {
       if (!battle || !battle.uid) continue;
       const current = map.get(battle.uid);
-      if (!current || battle.time >= current.time) map.set(battle.uid, battle);
+      const winner = !current || battle.time >= current.time ? battle : current;
+      // 雲端可能有符礦快照、本機手動匯入的同一場沒有；不要因為本機較新就把快照蓋掉
+      const counterBuilds = winner.counterBuilds ?? current?.counterBuilds ?? null;
+      const defenseBuilds = winner.defenseBuilds ?? current?.defenseBuilds ?? null;
+      const merged =
+        (counterBuilds && !winner.counterBuilds) || (defenseBuilds && !winner.defenseBuilds)
+          ? {
+              ...winner,
+              ...(counterBuilds && !winner.counterBuilds ? { counterBuilds } : {}),
+              ...(defenseBuilds && !winner.defenseBuilds ? { defenseBuilds } : {}),
+            }
+          : winner;
+      map.set(battle.uid, merged);
     }
   }
   return [...map.values()].sort((a, b) => (b.time || 0) - (a.time || 0));

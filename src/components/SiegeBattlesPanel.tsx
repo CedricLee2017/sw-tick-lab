@@ -14,7 +14,13 @@ import {
 import { MONSTER_MAP, useStore } from "../store";
 import { api, ApiError, type ApiSiegeToken } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { mergeSiegeBattles, siegeRankLabel, type SiegeBattle } from "../lib/siegeBattleCore";
+import {
+  mergeSiegeBattles,
+  siegeRankLabel,
+  type SiegeBattle,
+  type SiegeBuildSnapshot,
+  type SiegeBuildUnit,
+} from "../lib/siegeBattleCore";
 import {
   clearLocalSiegeBattles,
   loadLocalSiegeBattles,
@@ -23,6 +29,7 @@ import {
   saveLocalSiegeBattles,
 } from "../lib/siegeBattles";
 import { Modal, MonsterIcon } from "./ui";
+import { SiegeBuildModal } from "./SiegeBuildModal";
 
 const PAGE_SIZE = 60;
 
@@ -155,6 +162,11 @@ export function SiegeBattlesPanel() {
   const [guild, setGuild] = useState("all");
   const [page, setPage] = useState(0);
   const [detail, setDetail] = useState<SiegeBattle | null>(null);
+  const [buildView, setBuildView] = useState<{
+    entry: SiegeBuildUnit;
+    snapshot: SiegeBuildSnapshot;
+    wizardName: string;
+  } | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -590,7 +602,10 @@ export function SiegeBattlesPanel() {
                         </td>
                         <td>
                           <b>{battle.wizardName || `#${battle.wizardId}`}</b>
-                          <div className="tiny dim">{battle.guildName || "—"}</div>
+                          <div className="tiny dim">
+                            {battle.guildName || "—"}
+                            {battle.counterBuilds || battle.defenseBuilds ? " · 有符礦快照" : ""}
+                          </div>
                         </td>
                         <td>
                           <b>{battle.oppWizardName || "—"}</b>
@@ -669,8 +684,87 @@ export function SiegeBattlesPanel() {
             <div className="tiny dim">
               魔靈：{detail.counter.map(monsterName).join(" / ")} vs {detail.defense.map(monsterName).join(" / ")}
             </div>
+
+            <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
+              <div className="card-title">進攻隊符礦</div>
+              <span className="tiny dim">在遊戲內查看進攻隊伍或開戰時會記錄</span>
+            </div>
+            <div className="col" style={{ gap: 6 }}>
+              {detail.counter.map((id) => {
+                const entry = detail.counterBuilds?.units.find((unit) => unit.master === id);
+                return (
+                  <div key={`build-${id}`} className="row between" style={{ gap: 8 }}>
+                    <span className="row" style={{ gap: 8, alignItems: "center" }}>
+                      <MonsterIcon id={id} size={26} />
+                      <span>{monsterName(id)}</span>
+                    </span>
+                    {entry ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() =>
+                          setBuildView({
+                            entry,
+                            snapshot: detail.counterBuilds!,
+                            wizardName: detail.wizardName,
+                          })
+                        }
+                      >
+                        查看符礦
+                      </button>
+                    ) : (
+                      <span className="tiny dim">無快照</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
+              <div className="card-title">防守隊符礦</div>
+              <span className="tiny dim">開戰封包 / 查看防守隊伍時會記錄</span>
+            </div>
+            <div className="col" style={{ gap: 6 }}>
+              {detail.defense.map((id) => {
+                const entry = detail.defenseBuilds?.units.find((unit) => unit.master === id);
+                return (
+                  <div key={`def-build-${id}`} className="row between" style={{ gap: 8 }}>
+                    <span className="row" style={{ gap: 8, alignItems: "center" }}>
+                      <MonsterIcon id={id} size={26} />
+                      <span>{monsterName(id)}</span>
+                    </span>
+                    {entry ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() =>
+                          setBuildView({
+                            entry,
+                            snapshot: detail.defenseBuilds!,
+                            wizardName: detail.oppWizardName,
+                          })
+                        }
+                      >
+                        查看符礦
+                      </button>
+                    ) : (
+                      <span className="tiny dim">無快照</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </Modal>
+      )}
+
+      {buildView && (
+        <SiegeBuildModal
+          snapshot={buildView.snapshot}
+          entry={buildView.entry}
+          wizardName={buildView.wizardName}
+          onClose={() => setBuildView(null)}
+        />
       )}
     </div>
   );
