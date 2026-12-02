@@ -54,6 +54,7 @@ const {
   optimizeTeam, runeSupply, teamSetsOf, scoreTeam, TEAM_ROLE_LABELS,
   planRtaDeck,
   planRtaCombos, planToResults,
+  planWorldBossUpgrade, worldBossPower, WB_DAILY_PER_POWER,
   TEAM_TEMPLATES, templateMembers, teamTemplateOf, roleObjective, objectiveOf,
   autoAssignRoles, roleSetup, hasAtbBoost,
   deckSetupFromRunes, normalizeRequiredSets, mergeLibrary,
@@ -2899,6 +2900,73 @@ check("RTA 組合：剛好差 N 速找不到時會回報可行的錯誤訊息", 
   );
   assert.equal(out.ok, false, "差距 999 速不可能成立");
   assert.ok(String(out.error).includes("速度差"), out.error);
+});
+
+/* ── 13d. 世界王：鎖定前 N 隻、只強化最尾 M 隻 ── */
+console.log("\n[13d] 世界王：鎖定前 N 隻、只強化最尾 M 隻");
+
+check("世界王公式：HP/16 + ATK + DEF + 4×(SPD+CR+CD+RES+ACC)", () => {
+  const power = worldBossPower({
+    hp: 16000, atk: 1000, def: 1000, spd: 100, cr: 100, cd: 100, res: 0, acc: 0, ehp: 0, tick: 1,
+  });
+  // 1000 + 1000 + 1000 + (100+100+100)*4 = 4200
+  assert.equal(power, 4200);
+  assert.equal(Math.round(4200 * WB_DAILY_PER_POWER), Math.round(4200 * 17.4));
+});
+
+check("世界王：鎖定前 2 隻後，最尾 2 隻會用可用符文提升且不碰鎖定裝備", () => {
+  const mkRune = (id, unit, slot, strong) => ({
+    rune_id: id,
+    occupied_id: unit,
+    slot_no: slot,
+    set_id: slot <= 4 ? 3 : 15,
+    class: 6, rank: 5, upgrade_curr: 15,
+    pri_eff: [slot === 2 ? 8 : slot === 4 ? 9 : slot === 6 ? 2 : 4, slot === 2 ? 30 : slot === 6 ? 63 : slot === 4 ? 58 : 160],
+    prefix_eff: [0, 0],
+    sec_eff: strong
+      ? [[2, 35, 0, 0], [8, 25, 0, 0], [4, 22, 0, 0]]
+      : [[2, 4, 0, 0], [8, 2, 0, 0], [4, 3, 0, 0]],
+  });
+  const masters = [17011, 17411, 14611, 17012];
+  const unitRunes = (unit, strong, baseId) =>
+    [1, 2, 3, 4, 5, 6].map((slot) => mkRune(baseId + slot, unit, slot, strong));
+  const freeStrong = [1, 2, 3, 4, 5, 6].map((slot) => mkRune(9000 + slot, 0, slot, true));
+  const unitList = masters.map((master, i) => ({
+    unit_id: 101 + i,
+    unit_master_id: master,
+    class: 6,
+    unit_level: 40,
+    runes: unitRunes(101 + i, i < 2, 1000 + i * 10),
+  }));
+  const raw = {
+    unit_list: unitList,
+    runes: [...unitList.flatMap((u) => u.runes), ...freeStrong],
+    worldboss_used_unit: unitList.map((u) => u.unit_id),
+    worldboss_status: { worldboss_id: 10667, hp_rate: 50, battle_end_time: "2026-12-02 08:15:00" },
+    my_worldboss_ranking: { accumulate_damage: 12345678, ranking: 10, ranking_rate: 0.1 },
+    my_worldboss_daily_battle_count: 3,
+  };
+  const p = parseAccountJSON(JSON.stringify(raw), "wb.json");
+  assert.equal(p.error, undefined, p.error);
+  assert.deepEqual(p.account.worldBoss?.usedUnits, [101, 102, 103, 104]);
+  assert.equal(p.account.worldBoss?.accumulateDamage, 12345678);
+
+  const plan = planWorldBossUpgrade(p.account, {
+    unitIds: [101, 102, 103, 104],
+    lockCount: 2,
+    improveCount: 2,
+    bonus: teamBonus,
+    monsterOf: (id) => MONSTERS.find((m) => m.id === id),
+  });
+  assert.ok(plan, "應產出分析");
+  assert.equal(plan.locked.length, 2);
+  assert.equal(plan.upgrades.length, 2);
+  assert.equal(plan.usedLockedRunes, 0, "不可使用鎖定魔靈的符文");
+  assert.equal(plan.usedLockedArtifacts, 0);
+  for (const u of plan.upgrades) assert.ok(u.afterPower >= u.beforePower);
+  assert.ok(plan.improveAfter > plan.improveBefore, "最尾 2 隻應有提升");
+  assert.ok(plan.runeSwaps > 0, "應有換符文建議");
+  assert.ok(plan.dailyGain > 0);
 });
 
 /* ── 14. 儲存庫跨裝置合併 ─────────────────────── */

@@ -1,7 +1,7 @@
 /** SWEX / SWOP JSON 解析（寬容格式） */
 import { runeEfficiency } from "./stats";
 import { RUNE_SETS, SET_BY_ID, STAT_TYPES } from "./constants";
-import type { Account, Artifact, ArtifactSub, Deck, DeckEquip, EnchantGem, Grindstone, Rune, RtaData, RtaLoadout, SummonRecord, Unit } from "./types";
+import type { Account, Artifact, ArtifactSub, Deck, DeckEquip, EnchantGem, Grindstone, Rune, RtaData, RtaLoadout, SummonRecord, Unit, WorldBossData } from "./types";
 
 const num = (v: unknown, d = 0): number => {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -691,6 +691,30 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
   });
   if (defenseDecks.length > 0) warnings.push(`防守隊：找到 ${defenseDecks.length} 組。`);
 
+  // 世界王：出戰 60 隻與本次活動累積傷害（舊存檔沒有）
+  const wbUsed = list(body.worldboss_used_unit).map((x: unknown) => num(x)).filter(Boolean);
+  const wbRanking = body.my_worldboss_ranking ?? {};
+  const wbStatus = body.worldboss_status ?? {};
+  const worldBoss: WorldBossData | undefined =
+    wbUsed.length > 0
+      ? {
+          usedUnits: wbUsed.filter((id: number) => units.some((u) => u.id === id)),
+          accumulateDamage: num(wbRanking.accumulate_damage),
+          ranking: num(wbRanking.ranking) || undefined,
+          rankingRate: num(wbRanking.ranking_rate) || undefined,
+          dailyBattleCount: num(body.my_worldboss_daily_battle_count),
+          hpRate: num(wbStatus.hp_rate) || undefined,
+          battleEndTime:
+            typeof wbStatus.battle_end_time === "string" ? wbStatus.battle_end_time : undefined,
+          worldBossId: num(wbStatus.worldboss_id) || undefined,
+        }
+      : undefined;
+  if (worldBoss) {
+    warnings.push(
+      `世界王：出戰 ${worldBoss.usedUnits.length} 隻、累積傷害 ${worldBoss.accumulateDamage.toLocaleString()}。`,
+    );
+  }
+
   return {
     account: {
       fileName,
@@ -705,6 +729,7 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
       buildings,
       version,
       rta,
+      worldBoss,
       decks,
       defenseDecks,
       summons,
@@ -800,6 +825,22 @@ export function exportAccount(account: Account): string {
         )
       : [],
     world_arena_rune_equip_sync: account.rta?.runeSync ?? 0,
+    worldboss_used_unit: account.worldBoss?.usedUnits ?? [],
+    my_worldboss_ranking: account.worldBoss
+      ? {
+          accumulate_damage: account.worldBoss.accumulateDamage,
+          ranking: account.worldBoss.ranking,
+          ranking_rate: account.worldBoss.rankingRate,
+        }
+      : undefined,
+    my_worldboss_daily_battle_count: account.worldBoss?.dailyBattleCount ?? 0,
+    worldboss_status: account.worldBoss
+      ? {
+          worldboss_id: account.worldBoss.worldBossId,
+          hp_rate: account.worldBoss.hpRate,
+          battle_end_time: account.worldBoss.battleEndTime,
+        }
+      : undefined,
     deck_list: (account.decks ?? []).map((d) => ({
       deck_type: d.type,
       deck_seq: d.seq,

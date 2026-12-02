@@ -219,6 +219,25 @@ export interface RtaData {
   runeSync: number;
 }
 
+/** 世界王（World Boss）存檔快照 */
+export interface WorldBossData {
+  /** 最近一次出戰的 60 隻（worldboss_used_unit） */
+  usedUnits: number[];
+  /** 本次活動累積傷害（my_worldboss_ranking.accumulate_damage） */
+  accumulateDamage: number;
+  /** 目前排名 */
+  ranking?: number;
+  /** 排名百分比（例如 0.1） */
+  rankingRate?: number;
+  /** 今日已出戰次數（0–3） */
+  dailyBattleCount: number;
+  /** 世界王剩餘 HP %（全域） */
+  hpRate?: number;
+  /** 戰鬥結束時間（字串，遊戲時區） */
+  battleEndTime?: string;
+  worldBossId?: number;
+}
+
 /** 遊戲內的預設隊（deck_list） */
 export interface DeckEquip {
   unit: number;
@@ -256,6 +275,8 @@ export interface Account {
   version: string;
   /** RTA 獨立配裝與最愛魔靈（舊存檔可能沒有） */
   rta?: RtaData;
+  /** 世界王出戰名單與本次累積傷害（舊存檔可能沒有） */
+  worldBoss?: WorldBossData;
   /** 預設隊（deck_list） */
   decks?: Deck[];
   /** 防守隊（競技場 / 據點戰等） */

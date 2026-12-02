@@ -16,6 +16,8 @@ export * from "../src/lib/teamRoles";
 export * from "../src/lib/rtaDeck";
 export * from "../src/lib/rtaDeckPlan";
 export * from "../src/lib/rtaCombo";
+export * from "../src/lib/worldBossAdvice";
+export * from "../src/lib/worldBossUpgrade";
 export {
   GRIND_PROFILES,
   GRIND_ACCEPT_LEVELS,

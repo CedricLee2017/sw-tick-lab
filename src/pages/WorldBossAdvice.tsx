@@ -3,6 +3,7 @@ import { Crown, Info, ListOrdered, Search, Sparkles } from "lucide-react";
 import { MONSTER_MAP, monsterLabel, unitLabel, useStore } from "../store";
 import { ArtifactCard, MonsterIcon, NumberInput, RuneCard, StatGrid, fmt } from "../components/ui";
 import { MonsterDetailModal } from "../components/MonsterDetail";
+import { WorldBossUpgradePanel } from "../components/WorldBossUpgradePanel";
 import { SET_BY_ID } from "../lib/constants";
 import { allSkillsForMonster, loadSkillData, type SkillData } from "../lib/damage";
 import {
@@ -799,6 +800,8 @@ export default function WorldBossAdvicePage() {
           </div>
         )}
       </div>
+
+      <WorldBossUpgradePanel defaultUnitIds={plan.map((p) => p.unit.id)} />
 
       <details className="card card-pad" style={{ marginBottom: 14 }}>
         <summary className="card-title row" style={{ gap: 8, cursor: "pointer" }}>
