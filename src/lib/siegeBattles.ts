@@ -13,6 +13,7 @@ import {
   type SiegeBattle,
   type SiegeBuildSnapshot,
   type SiegeBuildSource,
+  type SiegeMatchInfo,
 } from "./siegeBattleCore";
 
 export interface SiegeLogParseResult {
@@ -147,6 +148,8 @@ class SiegeLogParser {
   private readonly observerAttacks: ObserverAttack[] = [];
   /** 從攻擊 / 防守隊伍詳情、戰鬥開始封包抓到的完整符礦快照 */
   private readonly builds = new Map<string, SiegeBuildSnapshot>();
+  /** 目前這場據點戰的三方公會（MatchupInfo / 戰報 guild_info_list） */
+  private currentMatch: SiegeMatchInfo | null = null;
   private viewerWizardId = 0;
   blocks = 0;
 
@@ -241,6 +244,12 @@ class SiegeLogParser {
         if (r) this.guildRatings.set(id, r);
       }
     }
+    const info = this.matchInfoFromGuilds(
+      asArray(resp.guild_list),
+      num(match.match_id),
+      num(match.siege_id),
+    );
+    if (info) this.currentMatch = info;
     for (const wizard of asArray(resp.wizard_info_list)) {
       const row = wizard as any;
       const id = num(row.wizard_id);
@@ -280,6 +289,33 @@ class SiegeLogParser {
         if (r) this.guildRatings.set(id, r);
       }
     }
+  }
+
+  private matchInfoFromGuilds(guilds: unknown[], matchId: number, siegeId: number): SiegeMatchInfo | null {
+    const list = asArray(guilds)
+      .map((raw) => {
+        const guild = raw as any;
+        return {
+          id: num(guild?.guild_id ?? guild?.id),
+          name: text(guild?.guild_name ?? guild?.name),
+          score: num(guild?.match_score ?? guild?.score),
+          pos: num(guild?.pos_id ?? guild?.pos),
+          rating: num(guild?.rating_id ?? guild?.rating),
+        };
+      })
+      .filter((guild) => guild.id || guild.name);
+    if (list.length < 2) return null;
+    list.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (a.pos ?? 0) - (b.pos ?? 0) || a.name.localeCompare(b.name));
+    return { matchId, siegeId, guilds: list };
+  }
+
+  private matchInfoFromGroup(group: any): SiegeMatchInfo | null {
+    const guilds = asArray(group?.guild_info_list);
+    if (guilds.length < 2) return null;
+    const first = guilds[0] as any;
+    const info = this.matchInfoFromGuilds(guilds, num(first?.match_id), num(first?.siege_id));
+    if (info) this.currentMatch = info;
+    return info;
   }
 
   private startBattle(resp: any): void {
@@ -327,6 +363,7 @@ class SiegeLogParser {
       counter,
       ...(counterBuilds ? { counterBuilds } : {}),
       ...(defenseBuilds ? { defenseBuilds } : {}),
+      ...(this.currentMatch ? { match: this.currentMatch } : {}),
       resolved: false,
     };
     battle.uid = `${battle.battleType}|${battle.wizardId}|${battle.battleKey || battle.time}|${battle.defense.join("-")}|${battle.counter.join("-")}`;
@@ -508,6 +545,7 @@ class SiegeLogParser {
         const rating = num(guild.rating_id);
         if (rating) this.guildRatings.set(id, rating);
       }
+      const matchInfo = this.matchInfoFromGroup(group);
 
       for (const rawRow of asArray(group.battle_log_list)) {
         const row = rawRow as any;
@@ -571,6 +609,7 @@ class SiegeLogParser {
           counter: counterUnits,
           ...(counterBuilds ? { counterBuilds } : {}),
           ...(defenseBuilds ? { defenseBuilds } : {}),
+          ...(matchInfo ? { match: matchInfo } : {}),
           resolved: true,
         } as PendingBattle);
 

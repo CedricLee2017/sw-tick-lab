@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.3.0";
+const version = "1.4.0";
 
 module.exports = {
   pluginName,
@@ -56,6 +56,11 @@ module.exports = {
       builds: this.loadBuildCache(config),
       /** 最近處理過的戰鬥，之後補到符礦時可以重新上傳 */
       recentBattles: [],
+      /** GetGuildSiegeStatusInfo 的賽季資訊 */
+      season: null,
+      /** 目前這場據點戰的三方公會與分數 */
+      currentMatch: null,
+      matchInfos: new Map(),
       seen: new Set(),
       warned: false,
     };
@@ -66,6 +71,7 @@ module.exports = {
       "GuestLogin",
       "GetGuildSiegeMatchupInfo",
       "GetGuildSiegeMatchupInfoForFinished",
+      "GetGuildSiegeStatusInfo",
       "GetGuildSiegeRankingInfo",
       "BattleGuildSiegeStart_v2",
       "BattleGuildSiegeStartSuccess",
@@ -430,6 +436,7 @@ module.exports = {
     const actual = resp.command || req.command || command;
     if (actual === "HubUserLogin" || actual === "GuestLogin") return this.ingestAccount(proxy, resp);
     if (actual === "GetGuildSiegeMatchupInfo" || actual === "GetGuildSiegeMatchupInfoForFinished") return this.ingestContext(resp);
+    if (actual === "GetGuildSiegeStatusInfo") return this.ingestStatus(resp);
     if (actual === "GetGuildSiegeRankingInfo") return this.ingestRanking(resp);
     if (actual === "BattleGuildSiegeStart_v2") return this.startBattle(proxy, config, resp);
     if (actual === "BattleGuildSiegeResult") return this.finishBattle(proxy, config, req, resp);
@@ -473,6 +480,57 @@ module.exports = {
       const rating = this.num(match.rating_id);
       if (gid && rating) ctx.guildRatings.set(gid, rating);
     }
+    const info = this.buildMatchInfo(resp.guild_list, match?.match_id, match?.siege_id);
+    if (info) {
+      ctx.currentMatch = info;
+      if (info.matchId) ctx.matchInfos.set(info.matchId, info);
+    }
+  },
+
+  ingestStatus(resp) {
+    const number = this.num(resp.season_number);
+    if (!number) return;
+    this.ctx.season = {
+      number,
+      id: this.num(resp.season_id),
+      begin: this.num(resp.season_begin_time),
+      end: this.num(resp.season_end_time),
+    };
+    if (this.ctx.currentMatch) this.ctx.currentMatch.season = number;
+  },
+
+  /** 把 guild_info_list / guild_list 整理成三方對局（依分數排序，第 1/2/3 名） */
+  buildMatchInfo(guilds, matchId, siegeId) {
+    const list = this.asArray(guilds)
+      .map((guild) => ({
+        id: this.num(guild.guild_id ?? guild.id),
+        name: this.text(guild.guild_name ?? guild.name),
+        score: this.num(guild.match_score ?? guild.score),
+        pos: this.num(guild.pos_id ?? guild.pos),
+        rating: this.num(guild.rating_id ?? guild.rating),
+      }))
+      .filter((guild) => guild.id || guild.name);
+    if (list.length < 2) return null;
+    list.sort((a, b) => b.score - a.score || a.pos - b.pos || a.name.localeCompare(b.name));
+    const info = {
+      matchId: this.num(matchId),
+      siegeId: this.num(siegeId),
+      guilds: list,
+    };
+    if (this.ctx.season?.number) info.season = this.ctx.season.number;
+    return info;
+  },
+
+  matchInfoFromGroup(group) {
+    const list = this.asArray(group.guild_info_list);
+    if (list.length < 2) return null;
+    const first = list[0] || {};
+    const info = this.buildMatchInfo(list, first.match_id, first.siege_id);
+    if (info) {
+      this.ctx.currentMatch = info;
+      if (info.matchId) this.ctx.matchInfos.set(info.matchId, info);
+    }
+    return info;
   },
 
   ingestRanking(resp) {
@@ -538,6 +596,7 @@ module.exports = {
       counter: { units: counter },
       ...(counterBuilds ? { counter_builds: counterBuilds } : {}),
       ...(defenseBuilds ? { defense_builds: defenseBuilds } : {}),
+      ...(this.ctx.currentMatch ? { match: this.ctx.currentMatch } : {}),
       resolved: false,
     };
     ctx.pending.push(battle);
@@ -724,6 +783,7 @@ module.exports = {
         const rating = this.num(guild.rating_id);
         if (rating) ctx.guildRatings.set(id, rating);
       }
+      const matchInfo = this.matchInfoFromGroup(group);
 
       for (const row of this.asArray(group.battle_log_list)) {
         const timestamp = this.num(row.log_timestamp);
@@ -786,6 +846,7 @@ module.exports = {
           battleRank: ctx.guildRatings.get(attackGuildId) || ctx.guildRatings.get(viewerGuildId) || 0,
           defense: { units: defenseUnits },
           counter: { units: counterUnits },
+          ...(matchInfo ? { match: matchInfo } : {}),
         });
 
         // 同一場只配對一次；進攻方勝利代表這個防守隊已被攻破

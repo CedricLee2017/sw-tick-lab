@@ -1,5 +1,5 @@
 /** 據點戰「對局」分組：以 match_id / siege_id、對手公會、賽季整理戰報。 */
-import type { SiegeBattle } from "./siegeBattleCore";
+import type { SiegeBattle, SiegeMatchGuild } from "./siegeBattleCore";
 
 export interface SiegeSeasonRange {
   /** 遊戲的 season_number（例如第 23 季） */
@@ -65,6 +65,10 @@ export interface SiegeMatch {
   season: number | null;
   /** 這場對局遇到的對手公會（通常兩個；用 guild_id 區分同名公會） */
   opponents: SiegeMatchOpponent[];
+  /** 三方對局的完整公會與分數（沒有 match 資訊時為空） */
+  guilds: SiegeMatchGuild[];
+  /** 我在這場對局的名次（1 / 2 / 3；未知為 null） */
+  ourRank: number | null;
   battles: SiegeBattle[];
   offense: number;
   defense: number;
@@ -128,6 +132,8 @@ export function buildSiegeMatches(battles: SiegeBattle[], myGuild: string): Sieg
         end: battle.time || 0,
         season: null,
         opponents: [],
+        guilds: [],
+        ourRank: null,
         battles: [],
         offense: 0,
         defense: 0,
@@ -145,6 +151,20 @@ export function buildSiegeMatches(battles: SiegeBattle[], myGuild: string): Sieg
     if (!match.siegeId && siegeId) match.siegeId = siegeId;
     if (!match.matchId && matchId) match.matchId = matchId;
 
+    if (battle.match && match.guilds.length === 0) {
+      match.guilds = battle.match.guilds
+        .map((guild) => ({ ...guild }))
+        .sort(
+          (a, b) =>
+            (b.score ?? 0) - (a.score ?? 0) ||
+            (a.pos ?? 0) - (b.pos ?? 0) ||
+            a.name.localeCompare(b.name),
+        );
+      if (battle.match.season) match.season = battle.match.season;
+      if (!match.matchId && battle.match.matchId) match.matchId = battle.match.matchId;
+      if (!match.siegeId && battle.match.siegeId) match.siegeId = battle.match.siegeId;
+    }
+
     const name = (other || "").trim();
     if (name) {
       const exists = match.opponents.some((item) =>
@@ -160,8 +180,22 @@ export function buildSiegeMatches(battles: SiegeBattle[], myGuild: string): Sieg
   }
 
   for (const match of map.values()) {
-    match.season = siegeSeasonOf(match.end || match.start);
-    match.opponents.sort((a, b) => a.name.localeCompare(b.name));
+    if (!match.season) match.season = siegeSeasonOf(match.end || match.start);
+    const mine = normalizeGuildName(myGuild);
+    if (match.guilds.length >= 2) {
+      const index = mine
+        ? match.guilds.findIndex((guild) => normalizeGuildName(guild.name) === mine)
+        : -1;
+      if (index >= 0) {
+        match.ourRank = index + 1;
+        match.opponents = match.guilds
+          .filter((_, i) => i !== index)
+          .map((guild) => ({ id: guild.id, name: guild.name }));
+      }
+    }
+    if (match.opponents.length === 0 || match.guilds.length === 0) {
+      match.opponents.sort((a, b) => a.name.localeCompare(b.name));
+    }
     match.battles.sort((a, b) => (b.time || 0) - (a.time || 0));
   }
 

@@ -29,6 +29,24 @@ export interface SiegeBuildSnapshot {
   units: SiegeBuildUnit[];
 }
 
+export interface SiegeMatchGuild {
+  id: number;
+  name: string;
+  /** 這場對局的公會分數；用來排第 1 / 2 / 3 名 */
+  score?: number;
+  /** 遊戲回傳的 pos_id（1 / 2 / 3） */
+  pos?: number;
+  rating?: number;
+}
+
+/** GetGuildSiegeBattleLog 的 guild_info_list：三方對局的三個公會與分數 */
+export interface SiegeMatchInfo {
+  matchId: number;
+  siegeId: number;
+  season?: number;
+  guilds: SiegeMatchGuild[];
+}
+
 export interface SiegeBattle {
   /** 穩定識別碼：同一場戰鬥重複上傳時用來去重 */
   uid: string;
@@ -56,6 +74,8 @@ export interface SiegeBattle {
   counterBuilds?: SiegeBuildSnapshot | null;
   /** 防守隊的符礦快照 */
   defenseBuilds?: SiegeBuildSnapshot | null;
+  /** 這場據點戰的三方對局資訊（我方、對手 2、對手 3、分數 / 名次） */
+  match?: SiegeMatchInfo | null;
 }
 
 export interface SiegeBattlePayload {
@@ -102,6 +122,7 @@ export interface SiegeBattlePayload {
   defense_builds?: unknown;
   counterBuilds?: unknown;
   defenseBuilds?: unknown;
+  match?: unknown;
   [key: string]: unknown;
 }
 
@@ -165,6 +186,36 @@ export function normalizeBuildSnapshot(value: unknown): SiegeBuildSnapshot | nul
   return snapshot;
 }
 
+/** 只保留三方對局需要的公會欄位；舊資料沒有 match 時回傳 null。 */
+export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const guilds: SiegeMatchGuild[] = [];
+  for (const item of asArray(raw.guilds).slice(0, 5)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const id = num(row.id ?? row.guild_id);
+    const name = text(row.name ?? row.guild_name);
+    if (!id && !name) continue;
+    guilds.push({
+      id,
+      name,
+      score: num(row.score ?? row.match_score),
+      pos: num(row.pos ?? row.pos_id),
+      rating: num(row.rating ?? row.rating_id),
+    });
+  }
+  if (guilds.length === 0) return null;
+  const info: SiegeMatchInfo = {
+    matchId: num(raw.matchId ?? raw.match_id),
+    siegeId: num(raw.siegeId ?? raw.siege_id),
+    guilds,
+  };
+  const season = num(raw.season ?? raw.season_number);
+  if (season) info.season = season;
+  return info;
+}
+
 function timeSeconds(value: unknown): number {
   const n = num(value);
   if (!n) return 0;
@@ -189,6 +240,7 @@ export function normalizeSiegeBattle(value: unknown): SiegeBattle | null {
   if (defense.length !== 3 || counter.length < 1) return null;
   const counterBuilds = normalizeBuildSnapshot(raw.counter_builds ?? raw.counterBuilds);
   const defenseBuilds = normalizeBuildSnapshot(raw.defense_builds ?? raw.defenseBuilds);
+  const matchInfo = normalizeMatchInfo(raw.match);
 
   const battleType = text(raw.battleType ?? raw.battle_type) || "Siege";
   const wizardId = num(raw.wizard_id ?? raw.wizardId);
@@ -224,6 +276,7 @@ export function normalizeSiegeBattle(value: unknown): SiegeBattle | null {
     counter,
     ...(counterBuilds ? { counterBuilds } : {}),
     ...(defenseBuilds ? { defenseBuilds } : {}),
+    ...(matchInfo ? { match: matchInfo } : {}),
   };
   battle.uid = siegeBattleUid(battle);
   return battle;
@@ -249,17 +302,14 @@ export function mergeSiegeBattles(...lists: SiegeBattle[][]): SiegeBattle[] {
       if (!battle || !battle.uid) continue;
       const current = map.get(battle.uid);
       const winner = !current || battle.time >= current.time ? battle : current;
-      // 雲端可能有符礦快照、本機手動匯入的同一場沒有；不要因為本機較新就把快照蓋掉
+      // 雲端可能有符礦快照 / 三方對局資訊、本機手動匯入的同一場沒有；不要因為本機較新就蓋掉
+      const merged = { ...winner };
       const counterBuilds = winner.counterBuilds ?? current?.counterBuilds ?? null;
       const defenseBuilds = winner.defenseBuilds ?? current?.defenseBuilds ?? null;
-      const merged =
-        (counterBuilds && !winner.counterBuilds) || (defenseBuilds && !winner.defenseBuilds)
-          ? {
-              ...winner,
-              ...(counterBuilds && !winner.counterBuilds ? { counterBuilds } : {}),
-              ...(defenseBuilds && !winner.defenseBuilds ? { defenseBuilds } : {}),
-            }
-          : winner;
+      const matchInfo = winner.match ?? current?.match ?? null;
+      if (counterBuilds && !winner.counterBuilds) merged.counterBuilds = counterBuilds;
+      if (defenseBuilds && !winner.defenseBuilds) merged.defenseBuilds = defenseBuilds;
+      if (matchInfo && !winner.match) merged.match = matchInfo;
       map.set(battle.uid, merged);
     }
   }

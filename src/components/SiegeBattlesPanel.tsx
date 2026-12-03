@@ -30,7 +30,13 @@ import {
   readSiegeLogFile,
   saveLocalSiegeBattles,
 } from "../lib/siegeBattles";
-import { buildSiegeMatches, siegeOpponentLabel, siegeSeasonLabel, siegeSideOf } from "../lib/siegeMatches";
+import {
+  buildSiegeMatches,
+  normalizeGuildName,
+  siegeOpponentLabel,
+  siegeSeasonLabel,
+  siegeSideOf,
+} from "../lib/siegeMatches";
 import { Modal, MonsterIcon } from "./ui";
 import { SiegeBuildModal } from "./SiegeBuildModal";
 
@@ -671,7 +677,10 @@ export function SiegeBattlesPanel() {
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelectedMatch(null)}>
                     <ChevronLeft size={13} /> 返回對局
                   </button>
-                  <span className="chip gold">{selected.season ? `第${selected.season}季` : "賽季 —"}</span>
+                  <span className="row" style={{ gap: 6 }}>
+                    <span className="chip gold">{selected.season ? `第${selected.season}季` : "賽季 —"}</span>
+                    {selected.ourRank && <span className="chip gold">第{selected.ourRank}名</span>}
+                  </span>
                 </div>
 
                 <div>
@@ -714,7 +723,7 @@ export function SiegeBattlesPanel() {
               <div className="col" style={{ gap: 8 }}>
                 <div className="row between wrap" style={{ gap: 8 }}>
                   <span className="tiny dim">
-                    共 {matches.length} 場對局；點一張卡查看該場的我方進攻 / 防守紀錄。
+                    共 {matches.length} 場對局；Guild 1 固定是我方，Guild 2 / 3 是對手，按「詳細資料」看該場進攻 / 防守紀錄。
                   </span>
                   {local.length > 0 && (
                     <button type="button" className="btn btn-sm btn-ghost" onClick={() => void clearLocal()}>
@@ -728,48 +737,64 @@ export function SiegeBattlesPanel() {
                     還沒有對局資料。安裝外掛上傳戰報，或把 3MDC JSON / full_log.txt 拖進來。
                   </div>
                 ) : (
-                  <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 10 }}>
-                    {matches.map((match) => (
-                      <button
-                        key={match.key}
-                        type="button"
-                        className="card"
-                        style={{ textAlign: "left", cursor: "pointer", padding: 0, width: "100%", color: "inherit" }}
-                        onClick={() => {
-                          setSelectedMatch(match.key);
-                          setMatchSide("all");
-                        }}
-                      >
-                        <div className="card-pad col" style={{ gap: 8 }}>
-                          <div className="row between wrap" style={{ gap: 8 }}>
-                            <span className="chip gold">{match.season ? `第${match.season}季` : "賽季 —"}</span>
-                            <span className="tiny dim mono">
-                              {dateText(match.start)} ~ {dateText(match.end)}
-                            </span>
-                          </div>
-                          <div className="row between wrap" style={{ gap: 8 }}>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="card-title" style={{ fontSize: 15 }}>
-                                我方 vs {siegeOpponentLabel(match.opponents) || "—"}
-                              </div>
-                              <div className="tiny dim">
-                                {myGuild || "我方公會"} · {match.battles.length} 場
-                              </div>
-                            </div>
-                            <div style={{ textAlign: "right" }}>
-                              <div>
-                                <b style={{ color: "var(--green)" }}>{match.wins}W</b>{" "}
-                                <span className="dim">/</span>{" "}
-                                <b style={{ color: "var(--red)" }}>{match.losses}L</b>
-                              </div>
-                              <div className="tiny dim">
-                                進攻 {match.offense} · 防守 {match.defense}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </button>
-                    ))}
+                  <div className="table-scroll">
+                    <table className="table siege-battle-table">
+                      <thead>
+                        <tr>
+                          <th>日期</th>
+                          <th>賽季</th>
+                          <th>Guild 1（我方）</th>
+                          <th>Guild 2</th>
+                          <th>Guild 3</th>
+                          <th>名次</th>
+                          <th>詳細資料</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matches.map((match) => {
+                          const label = (opponent: (typeof match.opponents)[number] | undefined) => {
+                            if (!opponent) return "—";
+                            const duplicates =
+                              match.opponents.filter(
+                                (item) => normalizeGuildName(item.name) === normalizeGuildName(opponent.name),
+                              ).length > 1;
+                            return duplicates && opponent.id ? `${opponent.name} (#${opponent.id})` : opponent.name;
+                          };
+                          return (
+                            <tr key={match.key}>
+                              <td className="tiny dim mono">
+                                <div>{dateText(match.start)}</div>
+                                {match.end !== match.start && <div>{dateText(match.end)}</div>}
+                              </td>
+                              <td>
+                                <span className="chip gold">{match.season ? `第${match.season}季` : "—"}</span>
+                              </td>
+                              <td>
+                                <b>{myGuild || "我方公會"}</b>
+                                <div className="tiny dim">
+                                  {match.offense} 進攻 / {match.defense} 防守 · {match.wins}W / {match.losses}L
+                                </div>
+                              </td>
+                              <td>{label(match.opponents[0])}</td>
+                              <td>{label(match.opponents[1])}</td>
+                              <td>{match.ourRank ? `第${match.ourRank}名` : "—"}</td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  onClick={() => {
+                                    setSelectedMatch(match.key);
+                                    setMatchSide("all");
+                                  }}
+                                >
+                                  詳細資料
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>

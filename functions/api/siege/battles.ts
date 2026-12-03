@@ -2,7 +2,13 @@ import type { Env } from "../../../server/env";
 import { bad, json, sameOrigin } from "../../../server/http";
 import { currentUser } from "../../../server/auth";
 import { normalizeBattleList, siegeUploader } from "../../../server/siege";
-import { normalizeBuildSnapshot, type SiegeBattle, type SiegeBuildSnapshot } from "../../../src/lib/siegeBattleCore";
+import {
+  normalizeBuildSnapshot,
+  normalizeMatchInfo,
+  type SiegeBattle,
+  type SiegeBuildSnapshot,
+  type SiegeMatchInfo,
+} from "../../../src/lib/siegeBattleCore";
 
 const MAX_BODY = 1_500_000;
 const MAX_BATCH = 500;
@@ -31,23 +37,31 @@ interface BattleRow {
  * counter_units 平常是 `[1,2,3]`；若外掛有附符礦快照，會存成
  * `{ units: [1,2,3], builds: {...} }`。兩種格式都要能讀。
  */
-function rowUnits(raw: string): { ids: number[]; builds: SiegeBuildSnapshot | null } {
+function rowUnits(raw: string): {
+  ids: number[];
+  builds: SiegeBuildSnapshot | null;
+  match: SiegeMatchInfo | null;
+} {
   try {
     const value = JSON.parse(raw);
     if (Array.isArray(value)) {
-      return { ids: value.map(Number).filter((n) => Number.isFinite(n) && n > 0), builds: null };
+      return { ids: value.map(Number).filter((n) => Number.isFinite(n) && n > 0), builds: null, match: null };
     }
     if (value && typeof value === "object") {
-      const row = value as { units?: unknown; builds?: unknown };
+      const row = value as { units?: unknown; builds?: unknown; match?: unknown };
       const ids = Array.isArray(row.units)
         ? row.units.map(Number).filter((n) => Number.isFinite(n) && n > 0)
         : [];
-      return { ids, builds: normalizeBuildSnapshot(row.builds) };
+      return {
+        ids,
+        builds: normalizeBuildSnapshot(row.builds),
+        match: normalizeMatchInfo(row.match),
+      };
     }
   } catch {
     /* ignore */
   }
-  return { ids: [], builds: null };
+  return { ids: [], builds: null, match: null };
 }
 
 function rowToBattle(row: BattleRow): SiegeBattle {
@@ -72,6 +86,7 @@ function rowToBattle(row: BattleRow): SiegeBattle {
     counter: counter.ids,
     counterBuilds: counter.builds,
     defenseBuilds: defense.builds,
+    match: counter.match,
   };
 }
 
@@ -186,7 +201,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const now = Math.floor(Date.now() / 1000);
   const unitsJson = (units: number[], builds: SiegeBuildSnapshot | null | undefined): string =>
     builds ? JSON.stringify({ units, builds }) : JSON.stringify(units);
-  const counterUnits = (battle: SiegeBattle): string => unitsJson(battle.counter, battle.counterBuilds);
+  const counterUnits = (battle: SiegeBattle): string => {
+    const payload: { units: number[]; builds?: SiegeBuildSnapshot; match?: SiegeMatchInfo } = {
+      units: battle.counter,
+    };
+    if (battle.counterBuilds) payload.builds = battle.counterBuilds;
+    if (battle.match) payload.match = battle.match;
+    return Object.keys(payload).length > 1 ? JSON.stringify(payload) : JSON.stringify(battle.counter);
+  };
   const defenseUnits = (battle: SiegeBattle): string => unitsJson(battle.defense, battle.defenseBuilds);
   const statements = battles.map((battle) =>
     env.DB.prepare(
@@ -246,6 +268,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             `UPDATE siege_battles SET defense_units = ?2
              WHERE battle_uid = ?1 AND defense_units NOT LIKE '%"builds"%'`,
           ).bind(battle.uid, defenseUnits(battle)),
+        );
+      }
+      if (battle.match) {
+        updates.push(
+          env.DB.prepare(
+            `UPDATE siege_battles SET counter_units = ?2
+             WHERE battle_uid = ?1 AND counter_units NOT LIKE '%"match"%'
+               AND (counter_units NOT LIKE '%"builds"%' OR ?2 LIKE '%"builds"%')`,
+          ).bind(battle.uid, counterUnits(battle)),
         );
       }
       return updates;
