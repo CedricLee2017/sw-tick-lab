@@ -21,6 +21,7 @@ import {
 import { accountGameKey, MONSTER_MAP, unitLabel, useStore } from "../store";
 import { ELEMENTS, RUNE_SETS, SET_BY_ID, STAT_KEYS, STAT_META, type StatKey } from "../lib/constants";
 import { rtaView } from "../lib/rta";
+import { buildUsageIndex } from "../lib/usage";
 import { SPD_AREA_LABEL, spdLeaderApplies, spdLeaderSkill } from "../lib/deckSpeed";
 import {
   RTA_DECK_OBJECTIVES,
@@ -279,6 +280,37 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const unitMap = useMemo(() => new Map((account?.units ?? []).map((u) => [u.id, u])), [account]);
   const runeMap = useMemo(() => new Map((account?.runes ?? []).map((r) => [r.id, r])), [account]);
   const artifactMap = useMemo(() => new Map((account?.artifacts ?? []).map((a) => [a.id, a])), [account]);
+  const usageIndex = useMemo(() => buildUsageIndex(account), [account]);
+
+  /**
+   * 這顆符文「目前」實際裝在誰身上。
+   * 不能用配符結果的目標魔靈，否則會變成每一顆都寫成配給目標。
+   */
+  const runeOwnerLabel = useMemo(() => {
+    const map = new Map<number, string>();
+    if (!account) return map;
+    for (const unit of account.units) {
+      for (const runeId of unit.runes) map.set(runeId, unitLabel(unit));
+    }
+    for (const [rawUnitId, loadout] of Object.entries(account.rta?.loadouts ?? {})) {
+      const unitId = Number(rawUnitId);
+      const unit = unitMap.get(unitId);
+      const label = unit ? unitLabel(unit) : `#${unitId}`;
+      for (const runeId of loadout.runes ?? []) {
+        const current = map.get(runeId);
+        map.set(runeId, current ? `${current} / RTA: ${label}` : `RTA: ${label}`);
+      }
+    }
+    return map;
+  }, [account, unitMap]);
+
+  const ownerOfRune = (rune: Rune): string => {
+    const mapped = runeOwnerLabel.get(rune.id);
+    if (mapped) return mapped;
+    const unit = rune.occupied ? unitMap.get(rune.occupied) : undefined;
+    return unit ? unitLabel(unit) : "未裝備";
+  };
+  const usageOfRune = (rune: Rune) => usageIndex.runes.get(rune.id) ?? { deck: false, rta: false };
 
   const unitOf = (id: number | null | undefined): Unit | undefined => (id == null ? undefined : unitMap.get(id));
   const monsterOfUnit = (unit: Unit | undefined) => (unit ? MONSTER_MAP.get(unit.master) : undefined);
@@ -2343,13 +2375,15 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       renderRune={(r: Rune) => (
                         <RuneCard
                           rune={r}
-                          owner={labelOf(cell.unit)}
-                          usage={{ deck: false, rta: true }}
+                          owner={ownerOfRune(r)}
+                          usage={usageOfRune(r)}
                           locked={lockedSet.has(r.id)}
                           excluded={excludedSet.has(r.id)}
                           onToggleLock={() => toggleRuneFlag("locked", r.id)}
                           onToggleExclude={() => toggleRuneFlag("excluded", r.id)}
-                        />
+                        >
+                          <span className="tiny dim">組合目標：{labelOf(cell.unit)}</span>
+                        </RuneCard>
                       )}
                     />
                   </div>
@@ -2410,13 +2444,15 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               renderRune={(r: Rune) => (
                 <RuneCard
                   rune={r}
-                  owner={labelOf(detailResultUnit)}
-                  usage={{ deck: false, rta: true }}
+                  owner={ownerOfRune(r)}
+                  usage={usageOfRune(r)}
                   locked={lockedSet.has(r.id)}
                   excluded={excludedSet.has(r.id)}
                   onToggleLock={() => toggleRuneFlag("locked", r.id)}
                   onToggleExclude={() => toggleRuneFlag("excluded", r.id)}
-                />
+                >
+                  <span className="tiny dim">組合目標：{labelOf(detailResultUnit)}</span>
+                </RuneCard>
               )}
             />
           )}
