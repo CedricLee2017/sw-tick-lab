@@ -2,9 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronLeft,
   Copy,
   Download,
   KeyRound,
+  Layers,
   RefreshCw,
   Search,
   Swords,
@@ -28,6 +30,7 @@ import {
   readSiegeLogFile,
   saveLocalSiegeBattles,
 } from "../lib/siegeBattles";
+import { buildSiegeMatches, siegeOpponentLabel, siegeSeasonLabel, siegeSideOf } from "../lib/siegeMatches";
 import { Modal, MonsterIcon } from "./ui";
 import { SiegeBuildModal } from "./SiegeBuildModal";
 
@@ -137,6 +140,85 @@ function TeamStatCard({
   );
 }
 
+function BattleTable({
+  rows,
+  onDetail,
+  myGuild,
+}: {
+  rows: SiegeBattle[];
+  onDetail: (battle: SiegeBattle) => void;
+  myGuild: string;
+}) {
+  return (
+    <div className="table-scroll">
+      <table className="table siege-battle-table">
+        <thead>
+          <tr>
+            <th>時間 / 賽季</th>
+            <th>結果</th>
+            <th>進攻</th>
+            <th>對手</th>
+            <th>防守隊</th>
+            <th>進攻隊</th>
+            <th>類型 / 牌位</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((battle) => {
+            const side = myGuild ? siegeSideOf(battle, myGuild) : "unknown";
+            const resultText =
+              side === "defense"
+                ? battle.win
+                  ? "防守勝利"
+                  : "防守失敗"
+                : side === "offense"
+                  ? battle.win
+                    ? "進攻勝利"
+                    : "進攻失敗"
+                  : battle.win
+                    ? "勝利"
+                    : "失敗";
+            return (
+            <tr key={battle.uid}>
+              <td className="tiny dim mono">
+                <div>{dateText(battle.time)}</div>
+                <div style={{ color: "var(--gold)" }}>{siegeSeasonLabel(battle.time)}</div>
+              </td>
+              <td>
+                <span className={`chip ${battle.win ? "green" : "red"}`}>{resultText}</span>
+              </td>
+              <td>
+                <b>{battle.wizardName || `#${battle.wizardId}`}</b>
+                <div className="tiny dim">
+                  {battle.guildName || "—"}
+                  {battle.counterBuilds || battle.defenseBuilds ? " · 有符礦快照" : ""}
+                </div>
+              </td>
+              <td>
+                <b>{battle.oppWizardName || "—"}</b>
+                <div className="tiny dim">{battle.oppGuildName || "—"}</div>
+              </td>
+              <td><TeamIcons ids={battle.defense} size={26} /></td>
+              <td><TeamIcons ids={battle.counter} size={26} /></td>
+              <td className="tiny">
+                <div>{battle.battleType}</div>
+                <div className="dim">{siegeRankLabel(battle.rank)}</div>
+              </td>
+              <td>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onDetail(battle)}>
+                  詳情
+                </button>
+              </td>
+            </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function SiegeBattlesPanel() {
   const account = useStore((s) => s.account);
   const notify = useStore((s) => s.notify);
@@ -167,6 +249,10 @@ export function SiegeBattlesPanel() {
     snapshot: SiegeBuildSnapshot;
     wizardName: string;
   } | null>(null);
+
+  const [view, setView] = useState<"matches" | "list">("matches");
+  const [selectedMatch, setSelectedMatch] = useState<string | null>(null);
+  const [matchSide, setMatchSide] = useState<"all" | "offense" | "defense">("all");
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -208,6 +294,34 @@ export function SiegeBattlesPanel() {
   }, [user]);
 
   const allBattles = useMemo(() => mergeSiegeBattles(remote, local), [remote, local]);
+
+  const myGuild = useMemo(() => {
+    const fromAccount = account?.guild?.trim();
+    if (fromAccount) return fromAccount;
+    const counts = new Map<string, number>();
+    for (const battle of allBattles) {
+      const name = battle.guildName?.trim();
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+  }, [account?.guild, allBattles]);
+
+  const matches = useMemo(() => buildSiegeMatches(allBattles, myGuild), [allBattles, myGuild]);
+  const selected = useMemo(
+    () => matches.find((match) => match.key === selectedMatch) ?? null,
+    [matches, selectedMatch],
+  );
+  const matchRows = useMemo(
+    () =>
+      selected
+        ? selected.battles.filter((battle) => matchSide === "all" || siegeSideOf(battle, myGuild) === matchSide)
+        : [],
+    [selected, matchSide, myGuild],
+  );
+
+  useEffect(() => {
+    if (selectedMatch && !matches.some((match) => match.key === selectedMatch)) setSelectedMatch(null);
+  }, [matches, selectedMatch]);
 
   const stats = useMemo(() => {
     const wins = allBattles.filter((battle) => battle.win).length;
@@ -387,6 +501,23 @@ export function SiegeBattlesPanel() {
                 公會紀錄
               </button>
             </span>
+            <span className="tabs">
+              <button
+                type="button"
+                className={`tab ${view === "matches" ? "active" : ""}`}
+                onClick={() => setView("matches")}
+              >
+                <Layers size={12} style={{ verticalAlign: -2, marginRight: 3 }} />
+                對局
+              </button>
+              <button
+                type="button"
+                className={`tab ${view === "list" ? "active" : ""}`}
+                onClick={() => setView("list")}
+              >
+                列表
+              </button>
+            </span>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => void fetchRemote()} disabled={loading}>
               <RefreshCw size={12} className={loading ? "spin" : ""} /> 重新整理
             </button>
@@ -533,113 +664,180 @@ export function SiegeBattlesPanel() {
             />
           </div>
 
-          <div className="row between wrap" style={{ gap: 8 }}>
-            <div className="row wrap" style={{ gap: 6 }}>
-              <div style={{ position: "relative" }}>
-                <Search size={13} style={{ position: "absolute", left: 9, top: 10, color: "var(--muted-2)" }} />
-                <input
-                  className="input"
-                  style={{ width: 210, paddingLeft: 28 }}
-                  placeholder="搜尋玩家 / 公會 / 魔靈…"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                />
-              </div>
-              <select className="select" style={{ width: 100 }} value={result} onChange={(e) => setResult(e.target.value as typeof result)}>
-                <option value="all">全部結果</option>
-                <option value="win">勝利</option>
-                <option value="loss">失敗</option>
-              </select>
-              <select className="select" style={{ width: 130 }} value={type} onChange={(e) => setType(e.target.value)}>
-                <option value="all">全部類型</option>
-                {typeOptions.map((value) => (
-                  <option key={value} value={value}>{value}</option>
-                ))}
-              </select>
-              <select className="select" style={{ width: 160 }} value={guild} onChange={(e) => setGuild(e.target.value)}>
-                <option value="all">全部對手公會</option>
-                {guildOptions.map((value) => (
-                  <option key={value} value={value}>{value}</option>
-                ))}
-              </select>
-            </div>
-            <div className="row" style={{ gap: 6 }}>
-              <span className="tiny dim">{filtered.length} 場符合</span>
-              {local.length > 0 && (
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void clearLocal()}>
-                  <Trash2 size={11} /> 清除本機
-                </button>
-              )}
-            </div>
-          </div>
+          {view === "matches" ? (
+            selected ? (
+              <div className="col" style={{ gap: 12 }}>
+                <div className="row between wrap" style={{ gap: 8 }}>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelectedMatch(null)}>
+                    <ChevronLeft size={13} /> 返回對局
+                  </button>
+                  <span className="chip gold">{selected.season ? `第${selected.season}季` : "賽季 —"}</span>
+                </div>
 
-          {filtered.length === 0 ? (
-            <div className="empty" style={{ padding: "28px 16px" }}>
-              還沒有據點戰紀錄。安裝外掛自動上傳，或把 3MDC JSON / full_log.txt 拖進來。
-            </div>
+                <div>
+                  <div className="card-title" style={{ fontSize: 16 }}>
+                    我方 vs {siegeOpponentLabel(selected.opponents) || "—"}
+                  </div>
+                  <div className="tiny dim">
+                    {dateText(selected.start)} ~ {dateText(selected.end)} · {myGuild || "我方公會"} ·{" "}
+                    {selected.battles.length} 場
+                    {selected.siegeId ? ` · Siege ${selected.siegeId}` : ""}
+                  </div>
+                </div>
+
+                <div className="row between wrap" style={{ gap: 8 }}>
+                  <span className="tabs">
+                    <button type="button" className={`tab ${matchSide === "all" ? "active" : ""}`} onClick={() => setMatchSide("all")}>
+                      全部 ({selected.battles.length})
+                    </button>
+                    <button type="button" className={`tab ${matchSide === "offense" ? "active" : ""}`} onClick={() => setMatchSide("offense")}>
+                      我方進攻 ({selected.offense})
+                    </button>
+                    <button type="button" className={`tab ${matchSide === "defense" ? "active" : ""}`} onClick={() => setMatchSide("defense")}>
+                      我方防守 ({selected.defense})
+                    </button>
+                  </span>
+                  <span className="tiny dim">
+                    我方 {selected.wins}W / {selected.losses}L
+                  </span>
+                </div>
+
+                {matchRows.length === 0 ? (
+                  <div className="empty tiny" style={{ padding: "20px 16px" }}>
+                    這場對局沒有符合的紀錄。
+                  </div>
+                ) : (
+                  <BattleTable rows={matchRows} onDetail={setDetail} myGuild={myGuild} />
+                )}
+              </div>
+            ) : (
+              <div className="col" style={{ gap: 8 }}>
+                <div className="row between wrap" style={{ gap: 8 }}>
+                  <span className="tiny dim">
+                    共 {matches.length} 場對局；點一張卡查看該場的我方進攻 / 防守紀錄。
+                  </span>
+                  {local.length > 0 && (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => void clearLocal()}>
+                      <Trash2 size={11} /> 清除本機
+                    </button>
+                  )}
+                </div>
+
+                {matches.length === 0 ? (
+                  <div className="empty" style={{ padding: "28px 16px" }}>
+                    還沒有對局資料。安裝外掛上傳戰報，或把 3MDC JSON / full_log.txt 拖進來。
+                  </div>
+                ) : (
+                  <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 10 }}>
+                    {matches.map((match) => (
+                      <button
+                        key={match.key}
+                        type="button"
+                        className="card"
+                        style={{ textAlign: "left", cursor: "pointer", padding: 0, width: "100%", color: "inherit" }}
+                        onClick={() => {
+                          setSelectedMatch(match.key);
+                          setMatchSide("all");
+                        }}
+                      >
+                        <div className="card-pad col" style={{ gap: 8 }}>
+                          <div className="row between wrap" style={{ gap: 8 }}>
+                            <span className="chip gold">{match.season ? `第${match.season}季` : "賽季 —"}</span>
+                            <span className="tiny dim mono">
+                              {dateText(match.start)} ~ {dateText(match.end)}
+                            </span>
+                          </div>
+                          <div className="row between wrap" style={{ gap: 8 }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="card-title" style={{ fontSize: 15 }}>
+                                我方 vs {siegeOpponentLabel(match.opponents) || "—"}
+                              </div>
+                              <div className="tiny dim">
+                                {myGuild || "我方公會"} · {match.battles.length} 場
+                              </div>
+                            </div>
+                            <div style={{ textAlign: "right" }}>
+                              <div>
+                                <b style={{ color: "var(--green)" }}>{match.wins}W</b>{" "}
+                                <span className="dim">/</span>{" "}
+                                <b style={{ color: "var(--red)" }}>{match.losses}L</b>
+                              </div>
+                              <div className="tiny dim">
+                                進攻 {match.offense} · 防守 {match.defense}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
           ) : (
             <>
-              <div className="table-scroll">
-                <table className="table siege-battle-table">
-                  <thead>
-                    <tr>
-                      <th>時間</th>
-                      <th>結果</th>
-                      <th>進攻</th>
-                      <th>對手</th>
-                      <th>防守隊</th>
-                      <th>進攻隊</th>
-                      <th>類型 / 牌位</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pageRows.map((battle) => (
-                      <tr key={battle.uid}>
-                        <td className="tiny dim mono">{dateText(battle.time)}</td>
-                        <td>
-                          <span className={`chip ${battle.win ? "green" : "red"}`}>{battle.win ? "勝利" : "失敗"}</span>
-                        </td>
-                        <td>
-                          <b>{battle.wizardName || `#${battle.wizardId}`}</b>
-                          <div className="tiny dim">
-                            {battle.guildName || "—"}
-                            {battle.counterBuilds || battle.defenseBuilds ? " · 有符礦快照" : ""}
-                          </div>
-                        </td>
-                        <td>
-                          <b>{battle.oppWizardName || "—"}</b>
-                          <div className="tiny dim">{battle.oppGuildName || "—"}</div>
-                        </td>
-                        <td><TeamIcons ids={battle.defense} size={26} /></td>
-                        <td><TeamIcons ids={battle.counter} size={26} /></td>
-                        <td className="tiny">
-                          <div>{battle.battleType}</div>
-                          <div className="dim">{siegeRankLabel(battle.rank)}</div>
-                        </td>
-                        <td>
-                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDetail(battle)}>
-                            詳情
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
               <div className="row between wrap" style={{ gap: 8 }}>
-                <span className="tiny dim">
-                  第 {page + 1} / {pageCount} 頁 · 共 {filtered.length} 場
-                </span>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <div style={{ position: "relative" }}>
+                    <Search size={13} style={{ position: "absolute", left: 9, top: 10, color: "var(--muted-2)" }} />
+                    <input
+                      className="input"
+                      style={{ width: 210, paddingLeft: 28 }}
+                      placeholder="搜尋玩家 / 公會 / 魔靈…"
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                    />
+                  </div>
+                  <select className="select" style={{ width: 100 }} value={result} onChange={(e) => setResult(e.target.value as typeof result)}>
+                    <option value="all">全部結果</option>
+                    <option value="win">勝利</option>
+                    <option value="loss">失敗</option>
+                  </select>
+                  <select className="select" style={{ width: 130 }} value={type} onChange={(e) => setType(e.target.value)}>
+                    <option value="all">全部類型</option>
+                    {typeOptions.map((value) => (
+                      <option key={value} value={value}>{value}</option>
+                    ))}
+                  </select>
+                  <select className="select" style={{ width: 160 }} value={guild} onChange={(e) => setGuild(e.target.value)}>
+                    <option value="all">全部對手公會</option>
+                    {guildOptions.map((value) => (
+                      <option key={value} value={value}>{value}</option>
+                    ))}
+                  </select>
+                </div>
                 <div className="row" style={{ gap: 6 }}>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={page <= 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-                    上一頁
-                  </button>
-                  <button type="button" className="btn btn-sm btn-ghost" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}>
-                    下一頁
-                  </button>
+                  <span className="tiny dim">{filtered.length} 場符合</span>
+                  {local.length > 0 && (
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => void clearLocal()}>
+                      <Trash2 size={11} /> 清除本機
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {filtered.length === 0 ? (
+                <div className="empty" style={{ padding: "28px 16px" }}>
+                  還沒有據點戰紀錄。安裝外掛自動上傳，或把 3MDC JSON / full_log.txt 拖進來。
+                </div>
+              ) : (
+                <>
+                  <BattleTable rows={pageRows} onDetail={setDetail} myGuild={myGuild} />
+                  <div className="row between wrap" style={{ gap: 8 }}>
+                    <span className="tiny dim">
+                      第 {page + 1} / {pageCount} 頁 · 共 {filtered.length} 場
+                    </span>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={page <= 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+                        上一頁
+                      </button>
+                      <button type="button" className="btn btn-sm btn-ghost" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}>
+                        下一頁
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
@@ -665,7 +863,9 @@ export function SiegeBattlesPanel() {
           <div className="col" style={{ gap: 12 }}>
             <div className="row between wrap" style={{ gap: 8 }}>
               <span className={`chip ${detail.win ? "green" : "red"}`}>{detail.win ? "勝利" : "失敗"}</span>
-              <span className="tiny dim">{dateText(detail.time)} · {detail.battleType} · {siegeRankLabel(detail.rank)}</span>
+              <span className="tiny dim">
+                {dateText(detail.time)} · {siegeSeasonLabel(detail.time)} · {detail.battleType} · {siegeRankLabel(detail.rank)}
+              </span>
             </div>
             <div className="siege-detail-row">
               <div>
