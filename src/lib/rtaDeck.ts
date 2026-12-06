@@ -103,6 +103,11 @@ export interface RtaDeckState {
    * 只影響速度面板與排序，不影響配符。
    */
   speedAdjust: Record<number, number>;
+  /**
+   * 常用魔靈池的面板附加速度手動調整（符文＋套裝，以 unit id 為 key，值是加在計算值上的差異）。
+   * 修改後會直接影響面板速度、戰鬥速度與排序，不影響配符。
+   */
+  panelSpdAdjust: Record<number, number>;
   /** 速度差模式：至少差 N 速 / 剛好差 N 速 */
   gapMode: "at-least" | "exact";
   /** 配裝目標；預設符文評分（速度只當限制條件） */
@@ -154,6 +159,7 @@ export function createEmptyDeck(): RtaDeckState {
     leaderUnitId: null,
     towerSpd: 0,
     speedAdjust: {},
+    panelSpdAdjust: {},
     gapMode: "at-least",
     objective: "eff",
     results: {},
@@ -309,6 +315,15 @@ export function loadRtaDeck(storageKey: string): RtaDeckState {
         if (Number.isInteger(uid) && uid !== 0 && n !== 0) speedAdjust[uid] = n;
       }
     }
+    // 常用魔靈池的手動面板附加速度（符文＋套裝；unit id → 調整值）
+    const panelSpdAdjust: Record<number, number> = {};
+    if (raw.panelSpdAdjust && typeof raw.panelSpdAdjust === "object") {
+      for (const [key, value] of Object.entries(raw.panelSpdAdjust)) {
+        const uid = Number(key);
+        const n = int(value, -999, 999, 0);
+        if (Number.isInteger(uid) && uid !== 0 && n !== 0) panelSpdAdjust[uid] = n;
+      }
+    }
     // 舊版把速度隊長存在配裝格（leaderSlotId），換成 unit id
     const legacy = raw as Partial<RtaDeckState> & { leaderSlotId?: unknown };
     const legacyUnitId =
@@ -328,6 +343,7 @@ export function loadRtaDeck(storageKey: string): RtaDeckState {
       leaderUnitId,
       towerSpd: int(raw.towerSpd, 0, 50, 0),
       speedAdjust,
+      panelSpdAdjust,
       gapMode: raw.gapMode === "exact" ? "exact" : "at-least",
       objective: RTA_DECK_OBJECTIVES.some((o) => o.value === raw.objective)
         ? (raw.objective as RtaDeckObjective)
@@ -361,6 +377,8 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
   );
   const speedAdjust = { ...deck.speedAdjust };
   for (const id of remove) delete speedAdjust[id];
+  const panelSpdAdjust = { ...deck.panelSpdAdjust };
+  for (const id of remove) delete panelSpdAdjust[id];
   const results = { ...deck.results };
   for (const id of clearedSlotIds) delete results[id];
   return {
@@ -369,6 +387,7 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
     slots: deck.slots.map((s) => (s.unitId != null && remove.has(s.unitId) ? { ...s, unitId: null } : s)),
     leaderUnitId: deck.leaderUnitId != null && remove.has(deck.leaderUnitId) ? null : deck.leaderUnitId,
     speedAdjust,
+    panelSpdAdjust,
     results,
     updatedAt: Date.now(),
   };

@@ -202,7 +202,11 @@ interface BattleSpeedRow {
   unit: Unit;
   monster: Monster;
   baseSpd: number;
-  /** 符文 + 套裝的附加速度 */
+  /** 符文 + 套裝的附加速度（計算值，不含手動調整） */
+  runeAddSpd: number;
+  /** 面板附加速度的手動調整值 */
+  panelAdjust: number;
+  /** 符文 + 套裝的附加速度（含手動調整；基礎 + 附加 = 面板速度） */
   addSpd: number;
   /** 基礎 + 附加（遊戲面板速度） */
   panelSpd: number;
@@ -377,7 +381,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       .map((id) => artifactMap.get(id))
       .filter((a): a is Artifact => !!a);
     const base = baseStats(monster, unit.stars, unit.level);
-    const panelSpd = statsForRunes(base, runes, rtaPanelBonus, true, false, artifacts).spd;
+    const runePanelSpd = statsForRunes(base, runes, rtaPanelBonus, true, false, artifacts).spd;
+    // 面板附加速度的手動調整：直接加在「符文＋套裝」上，面板 / 戰鬥速度都會跟著重算
+    const panelAdjust = Math.round(deck.panelSpdAdjust?.[unit.id] ?? 0);
+    const panelSpd = Math.max(1, runePanelSpd + panelAdjust);
     const theTower = clampPct(towerPct);
     const leaderPct = leaderPctFor(monster);
     const battleSpd = panelSpd + Math.ceil((base.spd * (theTower + leaderPct)) / 100);
@@ -386,6 +393,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       unit,
       monster,
       baseSpd: base.spd,
+      runeAddSpd: runePanelSpd - base.spd,
+      panelAdjust,
       addSpd: panelSpd - base.spd,
       panelSpd,
       leaderPct,
@@ -1037,6 +1046,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       );
     });
   const manualSpeedCount = poolRows.filter((row) => row.adjust !== 0).length;
+  const manualPanelCount = poolRows.filter((row) => row.panelAdjust !== 0).length;
+  /** 明細視窗用的即時速度（改面板附加速度時會跟著重算） */
+  const detailSpeed = detail ? battleSpeedOfUnit(detail.unit, speedSource, deck.towerSpd) : null;
+  const detailSpeedRank = detail ? poolRows.findIndex((r) => r.unit.id === detail.unit.id) + 1 : 0;
 
   /**
    * 配符組合表格：每一列 = 一組「所有魔靈同時配好、符文不重複」的組合。
@@ -1125,9 +1138,23 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     });
   };
 
+  /**
+   * 修改面板附加速度（符文＋套裝）。存的是與計算值的差異，
+   * 面板速度 / 戰鬥速度 / 常用魔靈池排序都會立即重算。
+   */
+  const setPoolPanelSpeed = (row: BattleSpeedRow, value: number) => {
+    const delta = Math.round(value - row.runeAddSpd);
+    update((prev) => {
+      const panelSpdAdjust = { ...prev.panelSpdAdjust };
+      if (delta === 0) delete panelSpdAdjust[row.unit.id];
+      else panelSpdAdjust[row.unit.id] = delta;
+      return { ...prev, panelSpdAdjust };
+    });
+  };
+
   const resetManualSpeeds = () => {
-    update((prev) => ({ ...prev, speedAdjust: {} }));
-    notify("已清除所有手動戰鬥速度");
+    update((prev) => ({ ...prev, speedAdjust: {}, panelSpdAdjust: {} }));
+    notify("已清除所有手動戰鬥速度與面板附加速度");
   };
 
   /** 把常用魔靈池目前的戰鬥速度順序套用到配符用的速度串接（只取有在配裝格裡的） */
@@ -1264,16 +1291,17 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               >
                 <ArrowDown size={11} /> 套用順序
               </button>
-              {manualSpeedCount > 0 && (
+              {(manualSpeedCount > 0 || manualPanelCount > 0) && (
                 <button type="button" className="btn btn-sm btn-ghost" onClick={resetManualSpeeds}>
-                  <RotateCcw size={11} /> 清除手動速度（{manualSpeedCount}）
+                  <RotateCcw size={11} /> 清除手動速度（{manualSpeedCount + manualPanelCount}）
                 </button>
               )}
             </div>
 
             <div className="card-sub">
               最多選 {RTA_POOL_MAX} 隻常用魔靈，依戰鬥速度由快到慢排序（基礎＋符文附加＋速度建築＋速度隊長）。
-              下方速度可直接修改；手動修改後會多顯示反推的對應面板速度。點小圖示可看目前的 RTA 符文與神器配置，按右上角 ＋ 加入配裝格。
+              下方速度可直接修改；點魔靈面板可調整「面板附加速度」，修改後會立即重算戰鬥速度與排序，
+              手動修改後會多顯示反推的對應面板速度。點小圖示可看目前的 RTA 符文與神器配置，按右上角 ＋ 加入配裝格。
               按「複數排除」可以一次點選多隻魔靈，把她們目前裝備的符文一次排除（配符時不會再用）。
               遊戲中的最愛移除後，可按「一鍵清除」同步移除已不在最愛的魔靈。
             </div>
@@ -1359,10 +1387,18 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   <div
                     key={row.unit.id}
                     className={`rta-pool-item ${used ? "used" : ""} ${isLeader ? "leader" : ""} ${noLead ? "no-lead" : ""} ${bulkExclude ? "picking" : ""} ${picked ? "picked" : ""}`}
+                    style={{ cursor: bulkExclude ? "default" : "pointer" }}
+                    onClick={(e) => {
+                      if (bulkExclude) return;
+                      // 點面板任意空白處都能開明細；按鈕 / 輸入框維持原本行為
+                      const target = e.target as HTMLElement;
+                      if (target.closest("button, input, select, textarea, a, label")) return;
+                      setDetailUnitId(row.unit.id);
+                    }}
                     title={
                       bulkExclude
                         ? `${unitLabel(row.unit)}：${picked ? "已選取，再點一次取消" : "點擊選取"}`
-                        : `${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 符文 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）`
+                        : `${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 面板附加 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）；點擊可調整面板附加速度`
                     }
                   >
                     <button
@@ -1415,12 +1451,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                           <RotateCcw size={9} />
                         </button>
                       )}
-                      {row.adjust !== 0 && (
+                      {(row.adjust !== 0 || row.panelAdjust !== 0) && (
                         <span
                           className="rta-pool-panel-spd"
-                          title={`對應面板速度 ${row.finalPanelSpd}（戰鬥速度 ${row.finalSpd} − 建築 ${row.towerPct}% − 隊長 ${row.leaderPct}%）`}
+                          title={`面板速度 ${row.finalPanelSpd} = 基礎 ${row.baseSpd} + 面板附加 ${row.addSpd}${row.panelAdjust !== 0 ? `（手動 ${row.panelAdjust > 0 ? "+" : ""}${row.panelAdjust}）` : ""}；戰鬥速度 ${row.finalSpd}（建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）`}
                         >
                           面板 {row.finalPanelSpd}
+                          {row.panelAdjust !== 0 && <span className="gold"> · 附加 {row.addSpd}</span>}
                         </span>
                       )}
                     </div>
@@ -2221,6 +2258,60 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             badge={<TickBadge spd={detail.view.stats.spd} rta />}
             name={unitLabel(detail.unit)}
           />
+
+          {/* 點魔靈面板 → 調整面板附加速度，戰鬥速度與排序即時重算 */}
+          {detailSpeed && (
+            <div className="rta-speed-box" style={{ marginTop: 10 }}>
+              <div className="row between wrap" style={{ gap: 8 }}>
+                <div className="card-title">面板附加速度（符文＋套裝）</div>
+                <span className="tiny dim">修改後立即重算戰鬥速度與常用魔靈池排序</span>
+              </div>
+              <div className="row wrap" style={{ gap: 12, marginTop: 8, alignItems: "flex-end" }}>
+                <label className="col tiny" style={{ gap: 3 }}>
+                  <span className="dim">附加速度</span>
+                  <span className="row" style={{ gap: 4 }}>
+                    <NumberInput
+                      className="input mono"
+                      min={0}
+                      max={999}
+                      step={1}
+                      value={detailSpeed.addSpd}
+                      onChange={(v) => setPoolPanelSpeed(detailSpeed, v)}
+                      style={{ width: 84 }}
+                      title={`目前計算值 ${detailSpeed.runeAddSpd}；修改後會以 ${detailSpeed.addSpd} 計算面板速度與戰鬥速度`}
+                    />
+                    <span className="dim">速</span>
+                  </span>
+                </label>
+                {detailSpeed.panelAdjust !== 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => setPoolPanelSpeed(detailSpeed, detailSpeed.runeAddSpd)}
+                    title="清除手動調整，回到符文與套裝算出的附加速度"
+                  >
+                    <RotateCcw size={11} /> 還原計算值（{detailSpeed.runeAddSpd}）
+                  </button>
+                )}
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <span className="chip muted">基礎 <b className="mono">{detailSpeed.baseSpd}</b></span>
+                  <span className="chip">面板 <b className="mono">{detailSpeed.panelSpd}</b></span>
+                  <span className="chip gold">戰鬥 <b className="mono">{detailSpeed.finalSpd}</b></span>
+                  <span className="chip muted">建築 {detailSpeed.towerPct}% · 隊長 {detailSpeed.leaderPct}%</span>
+                  {detailSpeedRank > 0 && (
+                    <span className="chip gold">常用池第 {detailSpeedRank} / {poolRows.length}</span>
+                  )}
+                </div>
+              </div>
+              {detailSpeed.panelAdjust !== 0 && (
+                <div className="tiny gold" style={{ marginTop: 6 }}>
+                  面板附加速度手動 {detailSpeed.panelAdjust > 0 ? "+" : ""}
+                  {detailSpeed.panelAdjust}；只影響本工具的速度計算與排序，不會改寫遊戲存檔。
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
             <span className="chip gold">{detail.monster.nat}★ 原生</span>
             <span className="chip muted">RTA 獨立配裝</span>
