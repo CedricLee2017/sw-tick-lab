@@ -1090,12 +1090,15 @@ module.exports = {
       })),
     });
 
-    // 多了符礦快照後資料量會變大；依實際 JSON 大小切批，避免超過伺服器 1.5MB 限制
+    // 伺服器一次最多 500 場；多了符礦快照後資料量也會變大，依筆數與 JSON 大小切批
     const chunks = [];
     let current = [];
     for (const item of fresh) {
       const test = [...current, item];
-      if (current.length > 0 && Buffer.byteLength(JSON.stringify(bodyOf(test))) > 1_200_000) {
+      if (
+        current.length > 0 &&
+        (current.length >= 400 || Buffer.byteLength(JSON.stringify(bodyOf(test))) > 1_200_000)
+      ) {
         chunks.push(current);
         current = [item];
       } else {

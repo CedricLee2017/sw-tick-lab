@@ -461,8 +461,11 @@ export function SiegeBattlesPanel() {
     let uploaded = 0;
     if (user) {
       try {
-        const res = await api.uploadSiegeBattles(merged);
-        uploaded = res.inserted;
+        // 伺服器一次最多 500 場；full_log 可能一次匯入上千筆，分批上傳
+        for (let i = 0; i < merged.length; i += 400) {
+          const res = await api.uploadSiegeBattles(merged.slice(i, i + 400));
+          uploaded += res.inserted;
+        }
         await fetchRemote();
       } catch (err) {
         notify(`已存到本機，但雲端上傳失敗：${err instanceof ApiError ? err.message : "請稍後再試"}`, "err");
