@@ -66,6 +66,7 @@ const {
   analyzeSiegeBattles, recommendSiegeCounters, recommendSiegeDefenses, siegeDefenseVariants,
   normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
+  normalizeSiegeBattle, siegeWinOf,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4190,6 +4191,68 @@ check("siege: mergeSiegeBattles 重複戰報只留一筆（對局摘要不影響
   const merged = mergeSiegeBattles([battle], [{ ...battle, time: battle.time - 10, win: false }]);
   assert.equal(merged.length, 1);
   assert.equal(merged[0].win, true, "重複上傳時保留原本的紀錄");
+});
+
+check("siege: 防守戰報只有防守隊（進攻隊未知）也能建立紀錄", () => {
+  const defenseOnly = normalizeSiegeBattle({
+    battleType: "SiegeObserver",
+    wizard_id: 2002,
+    wizard_name: "Enemy",
+    guild_id: 111,
+    guild_name: "DAWN",
+    opp_wizard_id: 1001,
+    opp_wizard_name: "Me",
+    opp_guild_id: 87876,
+    opp_guild_name: "-惡魔卡普拉-",
+    battle_key: "2025120523:2025120523000001:202512052300000009:1",
+    battleDateTime: 1796350000,
+    win_lose: 2,
+    defense: { units: [101, 102, 103] },
+    counter: { units: [] },
+  });
+  assert.ok(defenseOnly, "SiegeObserver 允許只有防守隊");
+  assert.deepEqual(defenseOnly.defense, [101, 102, 103]);
+  assert.deepEqual(defenseOnly.counter, []);
+  assert.equal(defenseOnly.win, false, "win_lose 2 = 防守方勝利");
+
+  const attackWithoutCounter = normalizeSiegeBattle({
+    battleType: "Siege",
+    wizard_id: 1001,
+    battle_key: "k",
+    battleDateTime: 1796350000,
+    defense: { units: [101, 102, 103] },
+    counter: { units: [] },
+  });
+  assert.equal(attackWithoutCounter, null, "一般進攻紀錄仍需要進攻隊");
+});
+
+check("siege: 防守戰報的勝負要從我方角度計算", () => {
+  const defenseBattle = {
+    ...siegeBattleFixture(),
+    uid: "defense-1",
+    battleType: "SiegeObserver",
+    wizardId: 2002,
+    wizardName: "Enemy",
+    guildId: 111,
+    guildName: "DAWN",
+    oppWizardId: 1001,
+    oppWizardName: "Me",
+    oppGuildId: 87876,
+    oppGuildName: "-惡魔卡普拉-",
+    counter: [],
+    win: true, // win_lose 1 = 對手進攻成功 → 我方防守失敗
+    battleKey: "2025120523:2025120523000001:202512052300000009:1",
+  };
+  const matches = buildSiegeMatches([defenseBattle], "-惡魔卡普拉-", [siegeSummaryFixture()]);
+  assert.equal(matches.length, 1);
+  const match = matches[0];
+  assert.equal(match.defense, 1);
+  assert.equal(match.offense, 0);
+  assert.equal(match.wins, 0, "對手進攻成功 = 我方防守失敗");
+  assert.equal(match.losses, 1);
+  assert.equal(siegeWinOf(defenseBattle, "-惡魔卡普拉-"), false);
+  assert.equal(siegeWinOf({ ...defenseBattle, win: false }, "-惡魔卡普拉-"), true);
+  assert.equal(siegeWinOf(siegeBattleFixture(), "-惡魔卡普拉-"), true, "進攻紀錄維持原判定");
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);

@@ -195,7 +195,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const battles = normalizeBattleList(body);
-  if (battles.length === 0) return bad(400, "沒有有效的據點戰紀錄（需要三隻防守＋至少一隻進攻）");
+  if (battles.length === 0) return bad(400, "沒有有效的據點戰紀錄（需要三隻防守；進攻隊未知的防守紀錄也可以）");
   if (battles.length > MAX_BATCH) return bad(413, `一次最多 ${MAX_BATCH} 場`);
 
   const now = Math.floor(Date.now() / 1000);

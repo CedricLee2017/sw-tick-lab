@@ -6,8 +6,8 @@
  *   2. 重新開啟 SWEX，在 Settings → Plugins 啟用 SwTickSiegeLogger
  *   3. 到 SW Tick Lab「公會 → 據點戰」產生上傳金鑰，貼到外掛設定
  *
- * 這個外掛只會上傳「自己的據點戰進攻紀錄」（3 隻防守 + 3 隻進攻），
- * 不會上傳帳號存檔、符文庫或聊天內容。
+ * 這個外掛會上傳「據點戰戰報」：公會成員的進攻紀錄（雙方 3 隻魔靈）與防守紀錄
+ * （我方 3 隻防守隊；遊戲不送對手進攻隊時顯示未知），不會上傳帳號存檔、符文庫或聊天內容。
  *
  * 封包流程參考 Cerusa/swgt-swex-plugin（MIT License，Copyright (c) 2020 Cerusa），
  * 但這裡是獨立實作，只把資料送到 SW Tick Lab，不使用 SWGT 的 API、金鑰或服務。
@@ -19,13 +19,13 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.0";
+const version = "1.5.1";
 
 module.exports = {
   pluginName,
   version,
   pluginDescription:
-    "把據點戰進攻紀錄（雙方隊伍、勝負、公會）自動上傳到 SW Tick Lab，並可附上自己進攻隊的符礦快照。",
+    "把據點戰戰報（公會成員的進攻 / 防守紀錄、雙方隊伍、勝負、公會）自動上傳到 SW Tick Lab，並可附上自己進攻隊的符礦快照。",
   defaultConfig: {
     enabled: true,
     siteURL: "https://sw-tick-lab.pages.dev",
@@ -157,7 +157,8 @@ module.exports = {
     };
     const counter = pick(0);
     const defense = pick(1);
-    if (defense.length !== 3 || counter.length < 1) return null;
+    // 防守紀錄（log_type 2）只有 index 1；進攻隊是對手隊伍，客戶端拿不到
+    if (defense.length !== 3) return null;
     return { counter, defense };
   },
 
@@ -826,7 +827,7 @@ module.exports = {
         let observerDefense = null;
         let observerAttack = null;
 
-        if (defenseUnits.length !== 3 || counterUnits.length < 1) {
+        if (defenseUnits.length !== 3 || (counterUnits.length < 1 && !defenseSideIsRow)) {
           // 後備：舊客戶端沒有 view_battle_deck_info，只能用看過的防守 / 進攻隊伍配對
           observerDefense = ctx.observerDefenses.find((item) =>
             item.baseId === baseNumber &&

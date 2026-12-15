@@ -112,7 +112,7 @@
   - 成員一覽：先列出公會名單（`GetGuildSiegeMatchupInfo.member_info_list`，含名稱、等級、職位、最後登入），有隊伍資料的成員再補上隊伍數、魔靈數、神器數、最快速度與平均符文效率；沒有隊伍資料的會標「—」。點成員可看每支隊伍的魔靈，點魔靈可看完整符文與神器。
   - 同魔靈比較：自動列出「兩位以上成員都有」的魔靈，表格比較套裝、速度、HP / DEF / 暴率 / 暴傷 / 抵抗 / 命中與神器效果，依速度排序；同一成員重複出現在多支隊伍時只算一次。
   - 資料存在瀏覽器（IndexedDB），可隨時重新匯入或清除。
-  - **據點戰**：公會頁的第二個分頁，收集據點進攻 / 防守紀錄（雙方三隻魔靈、勝負、公會、時間），可看場次 / 勝率、常用進攻隊與常遇到的防守隊。除了自己打完戰鬥外，只要在遊戲內打開「戰報」，外掛就會直接用 `view_battle_deck_info` 的雙方隊伍建立紀錄；「據點防守 / 攻擊隊伍」畫面則作為舊客戶端的後備配對，不需要自己打。
+  - **據點戰**：公會頁的第二個分頁，收集據點進攻 / 防守紀錄（雙方三隻魔靈、勝負、公會、時間），可看場次 / 勝率、常用進攻隊與常遇到的防守隊。除了自己打完戰鬥外，只要在遊戲內打開「戰報」（進攻紀錄與防守紀錄分頁），外掛就會用 `view_battle_deck_info` 建立公會成員的紀錄；防守紀錄只有我方三隻防守隊（對手進攻隊遊戲不提供，介面顯示未知），「據點防守 / 攻擊隊伍」畫面則作為舊客戶端的後備配對，不需要自己打。
     - **SWEX 外掛自動上傳**：登入後在頁面產生 `swt_…` 上傳金鑰，把 `public/plugins/swtick-siege.js` 放到 SWEX 的 `plugins` 資料夾並在 Settings 啟用；之後打據點戰會自動上傳到 `POST /api/siege/battles`（Bearer token）。外掛只上傳對戰紀錄與（可關閉的）雙方 3 隻魔靈符礦快照；符礦來自開戰封包、遊戲內查看進攻 / 防守隊伍，或自己的登入存檔，不會上傳完整存檔或整個符文庫。
     - **手動匯入**：也可以拖入 SWGT 外掛存下來的 `3MDC-*.json`、單場 3MDC JSON，或 SWEX `full_log.txt`；full_log 會優先用 `GetGuildSiegeBattleLog` 的 `view_battle_deck_info` 建立雙方隊伍，舊格式再用 `BattleGuildSiegeStart_v2` + 戰鬥結果配對，未完成的戰鬥不會匯入。
     - 雲端紀錄存在 D1（`siege_battles`、`siege_matches`），同公會成員可共享；上傳金鑰只存 SHA-256 hash。資料庫升級：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-006-siege.sql`，再加上對局摘要：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-008-siege-matches.sql`。

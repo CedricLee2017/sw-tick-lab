@@ -569,7 +569,7 @@ class SiegeLogParser {
         let observerDefense: ObserverDefense | undefined;
         let observerAttack: ObserverAttack | undefined;
 
-        if (defenseUnits.length !== 3 || counterUnits.length < 1) {
+        if (defenseUnits.length !== 3 || (counterUnits.length < 1 && !defenseSideIsRow)) {
           observerDefense = this.observerDefenses.find((item) =>
             item.baseId === baseNumber && item.wizardId === defenseWizardId,
           );
@@ -751,7 +751,8 @@ class SiegeLogParser {
     };
     const counter = pick(0);
     const defense = pick(1);
-    if (defense.length !== 3 || counter.length < 1) return null;
+    // 防守紀錄（log_type 2）只有 index 1；進攻隊是對手隊伍，客戶端拿不到
+    if (defense.length !== 3) return null;
     return { counter, defense };
   }
 }

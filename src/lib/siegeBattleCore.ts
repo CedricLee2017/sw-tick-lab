@@ -290,12 +290,14 @@ export function normalizeSiegeBattle(value: unknown): SiegeBattle | null {
   const raw = value as SiegeBattlePayload;
   const defense = unitIds(raw.defense ?? raw.defense_units);
   const counter = unitIds(raw.counter ?? raw.counter_units);
-  if (defense.length !== 3 || counter.length < 1) return null;
+  const battleType = text(raw.battleType ?? raw.battle_type) || "Siege";
+  // 遊戲的「我方防守」戰報只會送防守隊（view_battle_deck_info 只有 index 1），
+  // 進攻隊是對手的隊伍、客戶端拿不到；SiegeObserver 允許只有防守隊的紀錄。
+  if (defense.length !== 3) return null;
+  if (counter.length < 1 && battleType !== "SiegeObserver") return null;
   const counterBuilds = normalizeBuildSnapshot(raw.counter_builds ?? raw.counterBuilds);
   const defenseBuilds = normalizeBuildSnapshot(raw.defense_builds ?? raw.defenseBuilds);
   const matchInfo = normalizeMatchInfo(raw.match);
-
-  const battleType = text(raw.battleType ?? raw.battle_type) || "Siege";
   const wizardId = num(raw.wizard_id ?? raw.wizardId);
   const wizardName = text(raw.wizard_name ?? raw.wizardName ?? raw.attacker);
   const battleKey = text(raw.battleKey ?? raw.battle_key);

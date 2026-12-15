@@ -52,6 +52,14 @@ export function siegeSideOf(battle: SiegeBattle, myGuild: string): SiegeSide {
   return mine ? "unknown" : "offense";
 }
 
+/**
+ * 從我方角度判斷這筆戰報是贏還是輸。
+ * `battle.win` 一律是「進攻方勝利」，所以防守紀錄要反過來看。
+ */
+export function siegeWinOf(battle: SiegeBattle, myGuild: string): boolean {
+  return siegeSideOf(battle, myGuild) === "defense" ? !battle.win : battle.win;
+}
+
 export interface SiegeMatchOpponent {
   id: number;
   name: string;
@@ -284,7 +292,7 @@ export function buildSiegeMatches(
 
     if (side === "defense") match.defense += 1;
     else match.offense += 1;
-    if (battle.win) match.wins += 1;
+    if (siegeWinOf(battle, myGuild)) match.wins += 1;
     else match.losses += 1;
   }
 
@@ -305,7 +313,7 @@ export function buildSiegeMatches(
     for (const battle of match.battles) {
       if (siegeSideOf(battle, myGuild) === "defense") match.defense += 1;
       else match.offense += 1;
-      if (battle.win) match.wins += 1;
+      if (siegeWinOf(battle, myGuild)) match.wins += 1;
       else match.losses += 1;
     }
     if (match.guilds.length > 0) match.guilds = sortGuilds(match.guilds);

@@ -38,11 +38,14 @@ import {
   siegeOpponentLabel,
   siegeSeasonLabel,
   siegeSideOf,
+  siegeWinOf,
 } from "../lib/siegeMatches";
 import { Modal, MonsterIcon } from "./ui";
 import { SiegeBuildModal } from "./SiegeBuildModal";
 
 const PAGE_SIZE = 60;
+/** 對局詳情一次先顯示的紀錄數；一場對局可能有上千筆成員戰報 */
+const MATCH_PAGE = 200;
 
 /** 獎牌數顯示：+13 / -5 / 0 */
 function medalText(value: number): string {
@@ -85,6 +88,8 @@ function groupTeams(battles: SiegeBattle[], side: "defense" | "counter"): TeamSt
   const map = new Map<string, TeamStat>();
   for (const battle of battles) {
     const team = battle[side];
+    // 防守紀錄通常沒有對手進攻隊（遊戲不送），跳過空隊伍避免統計出現空白列
+    if (team.length === 0) continue;
     const key = teamKey(team);
     let stat = map.get(key);
     if (!stat) {
@@ -180,16 +185,17 @@ function BattleTable({
         <tbody>
           {rows.map((battle) => {
             const side = myGuild ? siegeSideOf(battle, myGuild) : "unknown";
+            const win = siegeWinOf(battle, myGuild);
             const resultText =
               side === "defense"
-                ? battle.win
+                ? win
                   ? "防守勝利"
                   : "防守失敗"
                 : side === "offense"
-                  ? battle.win
+                  ? win
                     ? "進攻勝利"
                     : "進攻失敗"
-                  : battle.win
+                  : win
                     ? "勝利"
                     : "失敗";
             return (
@@ -199,7 +205,7 @@ function BattleTable({
                 <div style={{ color: "var(--gold)" }}>{siegeSeasonLabel(battle.time)}</div>
               </td>
               <td>
-                <span className={`chip ${battle.win ? "green" : "red"}`}>{resultText}</span>
+                <span className={`chip ${win ? "green" : "red"}`}>{resultText}</span>
               </td>
               <td>
                 <b>{battle.wizardName || `#${battle.wizardId}`}</b>
@@ -213,7 +219,13 @@ function BattleTable({
                 <div className="tiny dim">{battle.oppGuildName || "—"}</div>
               </td>
               <td><TeamIcons ids={battle.defense} size={26} /></td>
-              <td><TeamIcons ids={battle.counter} size={26} /></td>
+              <td>
+                {battle.counter.length > 0 ? (
+                  <TeamIcons ids={battle.counter} size={26} />
+                ) : (
+                  <span className="tiny dim">未知</span>
+                )}
+              </td>
               <td className="tiny">
                 <div>{battle.battleType}</div>
                 <div className="dim">{siegeRankLabel(battle.rank)}</div>
@@ -267,6 +279,7 @@ export function SiegeBattlesPanel() {
   const [view, setView] = useState<"matches" | "list">("matches");
   const [selectedMatch, setSelectedMatch] = useState<string | null>(null);
   const [matchSide, setMatchSide] = useState<"all" | "offense" | "defense">("all");
+  const [matchShow, setMatchShow] = useState(MATCH_PAGE);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -280,12 +293,18 @@ export function SiegeBattlesPanel() {
     setError(null);
     const guildName = scope === "guild" ? account?.guild ?? "" : "";
     try {
-      const [battles, matches] = await Promise.all([
-        api.siegeBattles(scope, guildName, 500),
-        // 對局摘要（賽季記錄）失敗時不影響戰報列表
-        api.siegeMatches(scope, guildName).catch(() => ({ matches: [] as SiegeMatchSummary[] })),
-      ]);
-      setRemote(battles.battles);
+      // 一場對局可能有上千筆成員戰報；分批抓完，才不會只顯示最近 500 筆
+      const battles: SiegeBattle[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; offset < 50000; offset += pageSize) {
+        const page = await api.siegeBattles(scope, guildName, pageSize, offset);
+        battles.push(...page.battles);
+        if (!page.hasMore || page.battles.length < pageSize) break;
+      }
+      const matches = await api
+        .siegeMatches(scope, guildName)
+        .catch(() => ({ matches: [] as SiegeMatchSummary[] }));
+      setRemote(battles);
       setMatchSummaries(matches.matches);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "讀取雲端據點戰紀錄失敗");
@@ -347,15 +366,19 @@ export function SiegeBattlesPanel() {
     if (selectedMatch && !matches.some((match) => match.key === selectedMatch)) setSelectedMatch(null);
   }, [matches, selectedMatch]);
 
+  useEffect(() => {
+    setMatchShow(MATCH_PAGE);
+  }, [selectedMatch, matchSide]);
+
   const stats = useMemo(() => {
-    const wins = allBattles.filter((battle) => battle.win).length;
+    const wins = allBattles.filter((battle) => siegeWinOf(battle, myGuild)).length;
     const losses = allBattles.length - wins;
     const counterTeams = groupTeams(allBattles, "counter");
     const defenseTeams = groupTeams(allBattles, "defense");
     const guilds = new Set(allBattles.map((battle) => battle.guildName).filter(Boolean));
     const last = allBattles.reduce((max, battle) => Math.max(max, battle.time || 0), 0);
     return { wins, losses, wr: winRate(wins, allBattles.length), counterTeams, defenseTeams, guilds: guilds.size, last };
-  }, [allBattles]);
+  }, [allBattles, myGuild]);
 
   const typeOptions = useMemo(
     () => [...new Set(allBattles.map((battle) => battle.battleType).filter(Boolean))].sort(),
@@ -369,8 +392,9 @@ export function SiegeBattlesPanel() {
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
     return allBattles.filter((battle) => {
-      if (result === "win" && !battle.win) return false;
-      if (result === "loss" && battle.win) return false;
+      const win = siegeWinOf(battle, myGuild);
+      if (result === "win" && !win) return false;
+      if (result === "loss" && win) return false;
       if (type !== "all" && battle.battleType !== type) return false;
       if (guild !== "all" && battle.oppGuildName !== guild) return false;
       if (!term) return true;
@@ -386,7 +410,7 @@ export function SiegeBattlesPanel() {
         .toLowerCase();
       return haystack.includes(term);
     });
-  }, [allBattles, q, result, type, guild]);
+  }, [allBattles, q, result, type, guild, myGuild]);
 
   useEffect(() => {
     setPage(0);
@@ -760,8 +784,8 @@ export function SiegeBattlesPanel() {
 
                 {selected.battles.length === 0 ? (
                   <div className="empty tiny" style={{ padding: "20px 16px" }}>
-                    這場對局還沒有戰報。對局摘要已從賽季記錄取得；在遊戲內打開「戰報」或查看據點防守 /
-                    攻擊隊伍後，外掛會自動補上進攻與防守紀錄。
+                    這場對局還沒有戰報。對局摘要已從賽季記錄取得；在遊戲內打開「戰報」的進攻紀錄與防守紀錄
+                    分頁後，外掛會自動上傳公會成員的紀錄（防守紀錄只有我方三隻防守隊，對手進攻隊遊戲不提供）。
                   </div>
                 ) : (
                   <>
@@ -787,7 +811,20 @@ export function SiegeBattlesPanel() {
                         這場對局沒有符合的紀錄。
                       </div>
                     ) : (
-                      <BattleTable rows={matchRows} onDetail={setDetail} myGuild={myGuild} />
+                      <>
+                        <BattleTable rows={matchRows.slice(0, matchShow)} onDetail={setDetail} myGuild={myGuild} />
+                        {matchRows.length > matchShow && (
+                          <div className="row" style={{ justifyContent: "center", padding: "8px 0" }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => setMatchShow((count) => count + MATCH_PAGE)}
+                            >
+                              顯示更多（已顯示 {Math.min(matchShow, matchRows.length)} / {matchRows.length}）
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}
@@ -979,7 +1016,23 @@ export function SiegeBattlesPanel() {
         <Modal title={`據點戰紀錄 · ${detail.wizardName || `#${detail.wizardId}`}`} onClose={() => setDetail(null)} width={640}>
           <div className="col" style={{ gap: 12 }}>
             <div className="row between wrap" style={{ gap: 8 }}>
-              <span className={`chip ${detail.win ? "green" : "red"}`}>{detail.win ? "勝利" : "失敗"}</span>
+              {(() => {
+                const side = siegeSideOf(detail, myGuild);
+                const win = siegeWinOf(detail, myGuild);
+                const label =
+                  side === "defense"
+                    ? win
+                      ? "防守勝利"
+                      : "防守失敗"
+                    : side === "offense"
+                      ? win
+                        ? "進攻勝利"
+                        : "進攻失敗"
+                      : win
+                        ? "勝利"
+                        : "失敗";
+                return <span className={`chip ${win ? "green" : "red"}`}>{label}</span>;
+              })()}
               <span className="tiny dim">
                 {dateText(detail.time)} · {siegeSeasonLabel(detail.time)} · {detail.battleType} · {siegeRankLabel(detail.rank)}
               </span>
@@ -989,7 +1042,13 @@ export function SiegeBattlesPanel() {
                 <div className="tiny dim" style={{ marginBottom: 4 }}>進攻方</div>
                 <b>{detail.wizardName || `#${detail.wizardId}`}</b>
                 <div className="tiny dim">{detail.guildName || "—"}</div>
-                <div style={{ marginTop: 6 }}><TeamIcons ids={detail.counter} size={34} /></div>
+                <div style={{ marginTop: 6 }}>
+                  {detail.counter.length > 0 ? (
+                    <TeamIcons ids={detail.counter} size={34} />
+                  ) : (
+                    <span className="tiny dim">隊伍未知（遊戲防守紀錄未提供）</span>
+                  )}
+                </div>
               </div>
               <div style={{ flex: 1, textAlign: "right" }}>
                 <div className="tiny dim" style={{ marginBottom: 4 }}>防守方</div>
@@ -999,43 +1058,48 @@ export function SiegeBattlesPanel() {
               </div>
             </div>
             <div className="tiny dim">
-              魔靈：{detail.counter.map(monsterName).join(" / ")} vs {detail.defense.map(monsterName).join(" / ")}
+              魔靈：{detail.counter.length > 0 ? detail.counter.map(monsterName).join(" / ") : "未知"} vs{" "}
+              {detail.defense.map(monsterName).join(" / ")}
             </div>
 
-            <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
-              <div className="card-title">進攻隊符礦</div>
-              <span className="tiny dim">在遊戲內查看進攻隊伍或開戰時會記錄</span>
-            </div>
-            <div className="col" style={{ gap: 6 }}>
-              {detail.counter.map((id) => {
-                const entry = detail.counterBuilds?.units.find((unit) => unit.master === id);
-                return (
-                  <div key={`build-${id}`} className="row between" style={{ gap: 8 }}>
-                    <span className="row" style={{ gap: 8, alignItems: "center" }}>
-                      <MonsterIcon id={id} size={26} />
-                      <span>{monsterName(id)}</span>
-                    </span>
-                    {entry ? (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() =>
-                          setBuildView({
-                            entry,
-                            snapshot: detail.counterBuilds!,
-                            wizardName: detail.wizardName,
-                          })
-                        }
-                      >
-                        查看符礦
-                      </button>
-                    ) : (
-                      <span className="tiny dim">無快照</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            {detail.counter.length > 0 && (
+              <>
+                <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
+                  <div className="card-title">進攻隊符礦</div>
+                  <span className="tiny dim">在遊戲內查看進攻隊伍或開戰時會記錄</span>
+                </div>
+                <div className="col" style={{ gap: 6 }}>
+                  {detail.counter.map((id) => {
+                    const entry = detail.counterBuilds?.units.find((unit) => unit.master === id);
+                    return (
+                      <div key={`build-${id}`} className="row between" style={{ gap: 8 }}>
+                        <span className="row" style={{ gap: 8, alignItems: "center" }}>
+                          <MonsterIcon id={id} size={26} />
+                          <span>{monsterName(id)}</span>
+                        </span>
+                        {entry ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() =>
+                              setBuildView({
+                                entry,
+                                snapshot: detail.counterBuilds!,
+                                wizardName: detail.wizardName,
+                              })
+                            }
+                          >
+                            查看符礦
+                          </button>
+                        ) : (
+                          <span className="tiny dim">無快照</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
             <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
               <div className="card-title">防守隊符礦</div>
