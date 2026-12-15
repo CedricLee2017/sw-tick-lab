@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.4.0";
+const version = "1.5.0";
 
 module.exports = {
   pluginName,
@@ -61,6 +61,8 @@ module.exports = {
       /** 目前這場據點戰的三方公會與分數 */
       currentMatch: null,
       matchInfos: new Map(),
+      /** 對局摘要最近上傳時間（避免每次封包都打一次 API；分數會變，所以用時間節流） */
+      matchUploads: new Map(),
       seen: new Set(),
       warned: false,
     };
@@ -435,7 +437,10 @@ module.exports = {
     if (this.num(req.wizard_id)) this.ctx.viewerWizardId = this.num(req.wizard_id);
     const actual = resp.command || req.command || command;
     if (actual === "HubUserLogin" || actual === "GuestLogin") return this.ingestAccount(proxy, resp);
-    if (actual === "GetGuildSiegeMatchupInfo" || actual === "GetGuildSiegeMatchupInfoForFinished") return this.ingestContext(resp);
+    if (actual === "GetGuildSiegeMatchupInfo" || actual === "GetGuildSiegeMatchupInfoForFinished") {
+      this.ingestContext(resp);
+      return this.sendMatches(proxy, config, resp, true);
+    }
     if (actual === "GetGuildSiegeStatusInfo") return this.ingestStatus(resp);
     if (actual === "GetGuildSiegeRankingInfo") return this.ingestRanking(resp);
     if (actual === "BattleGuildSiegeStart_v2") return this.startBattle(proxy, config, resp);
@@ -480,7 +485,13 @@ module.exports = {
       const rating = this.num(match.rating_id);
       if (gid && rating) ctx.guildRatings.set(gid, rating);
     }
-    const info = this.buildMatchInfo(resp.guild_list, match?.match_id, match?.siege_id);
+    const info = this.buildMatchInfo(
+      resp.guild_list,
+      match && match.match_id,
+      match && match.siege_id,
+      match && (match.match_start_time || match.start_time),
+      match && (match.match_finish_time || match.end_time || match.finish_time),
+    );
     if (info) {
       ctx.currentMatch = info;
       if (info.matchId) ctx.matchInfos.set(info.matchId, info);
@@ -500,7 +511,7 @@ module.exports = {
   },
 
   /** 把 guild_info_list / guild_list 整理成三方對局（依分數排序，第 1/2/3 名） */
-  buildMatchInfo(guilds, matchId, siegeId) {
+  buildMatchInfo(guilds, matchId, siegeId, start, end) {
     const list = this.asArray(guilds)
       .map((guild) => ({
         id: this.num(guild.guild_id ?? guild.id),
@@ -508,16 +519,23 @@ module.exports = {
         score: this.num(guild.match_score ?? guild.score),
         pos: this.num(guild.pos_id ?? guild.pos),
         rating: this.num(guild.rating_id ?? guild.rating),
+        increment: this.num(guild.match_score_increment ?? guild.increment),
       }))
       .filter((guild) => guild.id || guild.name);
     if (list.length < 2) return null;
+    // 完成的對局有時只給 guild_id；用先前封包記下的名稱補上
+    for (const guild of list) {
+      if (!guild.name && guild.id) guild.name = this.ctx.guildNames.get(guild.id) || "";
+    }
     list.sort((a, b) => b.score - a.score || a.pos - b.pos || a.name.localeCompare(b.name));
     const info = {
       matchId: this.num(matchId),
       siegeId: this.num(siegeId),
       guilds: list,
     };
-    if (this.ctx.season?.number) info.season = this.ctx.season.number;
+    if (this.ctx.season && this.ctx.season.number) info.season = this.ctx.season.number;
+    if (this.num(start)) info.start = this.num(start);
+    if (this.num(end)) info.end = this.num(end);
     return info;
   },
 
@@ -640,6 +658,8 @@ module.exports = {
       battle.resolved = true;
       this.send(proxy, config, battle);
     }
+    // 摘要 response 的 group.guild_info_list 也有三方分數，順便更新對局
+    this.sendMatches(proxy, config, resp);
   },
 
   ingestReplay(proxy, config, req, resp) {
@@ -862,6 +882,157 @@ module.exports = {
     }
 
     if (found.length) this.sendMany(proxy, config, found);
+  },
+
+  /**
+   * 從 GetGuildSiegeMatchupInfo / GetGuildSiegeMatchupInfoForFinished 的回應
+   * 找出所有對局（三方公會、分數、獎牌、開始 / 結束時間）。
+   * 不同客戶端會放在 match_info + guild_list，或 matchup_list / match_list 陣列，
+   * 甚至直接是戰報摘要的 group.guild_info_list，這裡都掃一遍。
+   */
+  collectMatchInfos(resp) {
+    const out = [];
+    const seen = new Set();
+    const add = (match, guilds) => {
+      const source = match || {};
+      const first = this.asArray(guilds)[0] || {};
+      const info = this.buildMatchInfo(
+        guilds,
+        source.match_id ?? source.matchId ?? first.match_id,
+        source.siege_id ?? source.siegeId ?? first.siege_id,
+        source.match_start_time ?? source.start_time ?? source.start,
+        source.match_finish_time ?? source.finish_time ?? source.end_time ?? source.end,
+      );
+      if (!info) return;
+      // 沒有 match_id 的來源（例如公會排名清單）容易誤判；至少要 match_id 或明確的開始 / 結束時間
+      if (!info.matchId && !(info.start && info.end)) return;
+      const key = info.matchId
+        ? `m:${info.matchId}`
+        : `s:${info.siegeId}:${info.guilds.map((guild) => guild.id).sort().join("-")}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(info);
+    };
+    /** 看起來像「三方公會」的陣列：每筆都有 guild_id，或有 id + 分數 / 名稱 / 牌位 */
+    const looksLikeGuilds = (list) => {
+      if (!Array.isArray(list) || list.length < 2 || list.length > 4) return false;
+      let hits = 0;
+      for (const item of list) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+        const byId = this.num(item.guild_id) > 0;
+        const byFields =
+          this.num(item.id) > 0 &&
+          (item.match_score != null || item.guild_name != null || item.rating_id != null || item.pos_id != null || item.match_id != null);
+        if (byId || byFields) hits += 1;
+      }
+      return hits >= 2;
+    };
+    const guildsOf = (node) => {
+      if (!node || typeof node !== "object" || Array.isArray(node)) return null;
+      for (const key of ["guild_info_list", "guild_list", "guilds", "guild_info"]) {
+        const list = this.asArray(node[key]);
+        if (looksLikeGuilds(list)) return list;
+      }
+      // 其他版本可能用別的名字；掃一輪這個節點的陣列欄位
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "member_info_list" || key === "wizard_info_list" || key === "defense_deck_list") continue;
+        if (Array.isArray(value) && looksLikeGuilds(value)) return value;
+      }
+      return null;
+    };
+
+    // 1) 最外層：目前對局（match_info + guild_list）
+    if (resp.match_info && guildsOf(resp)) add(resp.match_info, guildsOf(resp));
+    // 「賽季記錄」完成對局：常見的陣列欄位
+    for (const key of [
+      "matchup_list", "matchup_info_list", "match_info_list", "finished_matchup_list",
+      "match_list", "guildsiege_matchup_list", "matchup_info", "match_info",
+    ]) {
+      for (const item of this.asArray(resp[key])) {
+        if (!item || typeof item !== "object") continue;
+        const guilds = guildsOf(item);
+        if (!guilds) continue;
+        add(item.match_info || item.matchInfo || item, guilds);
+      }
+    }
+    // 2) 深層掃描：任何帶 guild_info_list 的 group（戰報摘要 / 其他版本）
+    const walk = (node, depth) => {
+      if (!node || typeof node !== "object" || depth > 6) return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, depth + 1);
+        return;
+      }
+      const guilds = guildsOf(node);
+      if (guilds) add(node.match_info || node.match || node, guilds);
+      for (const [key, child] of Object.entries(node)) {
+        if (key === "guild_info_list" || key === "guild_list" || key === "guilds") continue;
+        if (child && typeof child === "object") walk(child, depth + 1);
+      }
+    };
+    walk(resp, 0);
+    return out;
+  },
+
+  /**
+   * 上傳對局摘要，讓「還沒有戰報」的對局也能出現在列表。
+   * 進行中的對局分數會變，同一場 60 秒內只送一次（失敗會允許重試）。
+   */
+  sendMatches(proxy, config, resp, verbose) {
+    const opts = this.cfg(config);
+    const site = this.text(opts.siteURL).replace(/\/+$/, "");
+    const token = this.text(opts.token);
+    if (!site || !token) return;
+
+    const ctx = this.ctx;
+    const myGuildId = this.num(ctx.wizardGuild.get(ctx.viewerWizardId));
+    const myGuildName = ctx.guildNames.get(myGuildId) || "";
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = [];
+    const infos = this.collectMatchInfos(resp);
+
+    // 不同客戶端欄位可能再變；解析不到時留下欄位清單，方便回報後補規則
+    if (verbose && infos.length === 0) {
+      const keys = Object.keys(resp && typeof resp === "object" ? resp : {}).slice(0, 24).join(", ");
+      this.log(proxy, "debug", `賽季記錄回應找不到三方公會（欄位：${keys || "—"}）`);
+      return;
+    }
+
+    for (const info of infos) {
+      const key = info.matchId
+        ? `m:${info.matchId}`
+        : `s:${info.siegeId}:${info.guilds.map((guild) => guild.id).sort().join("-")}`;
+      const sentAt = this.num(ctx.matchUploads.get(key));
+      if (sentAt && now - sentAt < 60) continue;
+      ctx.matchUploads.set(key, now);
+      fresh.push({
+        key,
+        match: {
+          matchId: info.matchId,
+          siegeId: info.siegeId,
+          season: info.season,
+          start: info.start,
+          end: info.end,
+          guilds: info.guilds,
+          myGuildId,
+          myGuildName,
+        },
+      });
+    }
+    if (fresh.length === 0) return;
+
+    this.post(`${site}/api/siege/matches`, token, { matches: fresh.map((item) => item.match) }, (err, status, text) => {
+      if (err) {
+        for (const item of fresh) ctx.matchUploads.delete(item.key);
+        this.log(proxy, "debug", `對局摘要上傳失敗：${err.message || err}`);
+        return;
+      }
+      if (status >= 200 && status < 300) {
+        this.log(proxy, "success", `已上傳 ${fresh.length} 場對局摘要`);
+      } else {
+        for (const item of fresh) ctx.matchUploads.delete(item.key);
+        this.log(proxy, "debug", `對局摘要上傳失敗：HTTP ${status} ${text || ""}`.trim());
+      }
+    });
   },
 
   battleKeyOf(battle) {

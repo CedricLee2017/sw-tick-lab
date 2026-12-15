@@ -1,7 +1,7 @@
 /** 據點戰上傳：API token / 登入 cookie 驗證，以及共用的 token hash。 */
 import type { Env } from "./env";
 import { currentUser } from "./auth";
-import { normalizeSiegeBattle, type SiegeBattle } from "../src/lib/siegeBattleCore";
+import { normalizeSiegeBattle, normalizeMatchSummary, type SiegeBattle, type SiegeMatchSummary } from "../src/lib/siegeBattleCore";
 
 export interface SiegeUploader {
   userId: number;
@@ -80,6 +80,31 @@ export function normalizeBattleList(value: unknown): SiegeBattle[] {
   for (const item of raw) {
     const battle = normalizeSiegeBattle(item);
     if (battle) out.push(battle);
+  }
+  return out;
+}
+
+/** 對局摘要上傳：接受 `{ matches: [...] }`、陣列或單一物件。 */
+export function normalizeMatchList(value: unknown): SiegeMatchSummary[] {
+  const raw = Array.isArray(value)
+    ? value
+    : value && typeof value === "object" && Array.isArray((value as { matches?: unknown }).matches)
+      ? (value as { matches: unknown[] }).matches
+      : value && typeof value === "object"
+        ? [value]
+        : [];
+  const out: SiegeMatchSummary[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const match = normalizeMatchSummary(item);
+    if (!match || match.guilds.length < 2) continue;
+    // 同一次上傳只留一筆（以 match_id；沒有 match_id 時用公會組合）
+    const key = match.matchId
+      ? `m:${match.matchId}`
+      : `s:${match.siegeId}:${match.guilds.map((guild) => guild.id || guild.name.toLowerCase()).sort().join("|")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(match);
   }
   return out;
 }

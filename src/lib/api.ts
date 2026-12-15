@@ -1,4 +1,4 @@
-import type { SiegeBattle } from "./siegeBattleCore";
+import type { SiegeBattle, SiegeMatchSummary } from "./siegeBattleCore";
 
 export interface ApiUser {
   id: number;
@@ -28,6 +28,12 @@ export interface ApiSiegeToken {
 export interface ApiSiegeBattles {
   battles: SiegeBattle[];
   hasMore: boolean;
+  scope: "mine" | "guild";
+  guild: string;
+}
+
+export interface ApiSiegeMatches {
+  matches: SiegeMatchSummary[];
   scope: "mine" | "guild";
   guild: string;
 }
@@ -69,9 +75,18 @@ export const api = {
     request<ApiSiegeBattles>(
       `/api/siege/battles?scope=${scope}&limit=${limit}&offset=${offset}${guild ? `&guild=${encodeURIComponent(guild)}` : ""}`,
     ),
+  siegeMatches: (scope: "mine" | "guild", guild = "", limit = 400) =>
+    request<ApiSiegeMatches>(
+      `/api/siege/matches?scope=${scope}&limit=${limit}${guild ? `&guild=${encodeURIComponent(guild)}` : ""}`,
+    ),
   uploadSiegeBattles: (battles: SiegeBattle[]) =>
     request<{ ok: true; received: number; inserted: number; duplicates: number }>("/api/siege/battles", {
       method: "POST",
       body: JSON.stringify({ battles }),
+    }),
+  uploadSiegeMatches: (matches: SiegeMatchSummary[]) =>
+    request<{ ok: true; received: number; saved: number }>("/api/siege/matches", {
+      method: "POST",
+      body: JSON.stringify({ matches }),
     }),
 };

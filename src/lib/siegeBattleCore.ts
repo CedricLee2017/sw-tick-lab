@@ -37,6 +37,8 @@ export interface SiegeMatchGuild {
   /** 遊戲回傳的 pos_id（1 / 2 / 3） */
   pos?: number;
   rating?: number;
+  /** 這場對局結束後的賽季獎牌增減（封包的 match_score_increment，例如 +13） */
+  increment?: number;
 }
 
 /** GetGuildSiegeBattleLog 的 guild_info_list：三方對局的三個公會與分數 */
@@ -45,6 +47,20 @@ export interface SiegeMatchInfo {
   siegeId: number;
   season?: number;
   guilds: SiegeMatchGuild[];
+  /** 對局開始時間（Unix 秒；MatchupInfo.match_start_time） */
+  start?: number;
+  /** 對局預計 / 實際結束時間（Unix 秒；MatchupInfo.match_finish_time） */
+  end?: number;
+}
+
+/**
+ * 賽季記錄 / 目前對局摘要（來自 GetGuildSiegeMatchupInfo、
+ * GetGuildSiegeMatchupInfoForFinished），即使還沒有任何戰報也能顯示對局。
+ */
+export interface SiegeMatchSummary extends SiegeMatchInfo {
+  /** 上傳者所屬公會（用來判斷我方名次與篩選同公會） */
+  myGuildId?: number;
+  myGuildName?: string;
 }
 
 export interface SiegeBattle {
@@ -191,7 +207,7 @@ export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   const guilds: SiegeMatchGuild[] = [];
-  for (const item of asArray(raw.guilds).slice(0, 5)) {
+  for (const item of asArray(raw.guilds ?? raw.guild_list ?? raw.guild_info_list).slice(0, 5)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const row = item as Record<string, unknown>;
     const id = num(row.id ?? row.guild_id);
@@ -203,6 +219,7 @@ export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
       score: num(row.score ?? row.match_score),
       pos: num(row.pos ?? row.pos_id),
       rating: num(row.rating ?? row.rating_id),
+      increment: num(row.increment ?? row.match_score_increment),
     });
   }
   if (guilds.length === 0) return null;
@@ -213,7 +230,43 @@ export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
   };
   const season = num(raw.season ?? raw.season_number);
   if (season) info.season = season;
+  const start = timeSeconds(raw.start ?? raw.startTime ?? raw.match_start_time);
+  const end = timeSeconds(raw.end ?? raw.endTime ?? raw.match_finish_time);
+  if (start) info.start = start;
+  if (end) info.end = end;
   return info;
+}
+
+/** 上傳 / 讀取用的對局摘要（含上傳者公會），也接受外掛的 snake_case。 */
+export function normalizeMatchSummary(value: unknown): SiegeMatchSummary | null {
+  const info = normalizeMatchInfo(value);
+  if (!info) return null;
+  const raw = value as Record<string, unknown>;
+  const summary: SiegeMatchSummary = { ...info };
+  const myGuildId = num(raw.myGuildId ?? raw.my_guild_id);
+  const myGuildName = text(raw.myGuildName ?? raw.my_guild_name);
+  if (myGuildId) summary.myGuildId = myGuildId;
+  if (myGuildName) summary.myGuildName = myGuildName;
+  return summary;
+}
+
+/** 公會名稱比對用：去掉零寬字元 / 多餘空白並轉小寫（顯示仍保留原名）。 */
+export function siegeGuildKey(name: string | null | undefined): string {
+  return (name ?? "")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** 對局穩定 key；與 buildSiegeMatches 的 `m:<matchId>` 一致。 */
+export function siegeMatchKey(info: SiegeMatchInfo): string {
+  if (info.matchId) return `m:${info.matchId}`;
+  const guilds = info.guilds
+    .map((guild) => (guild.id ? `id:${guild.id}` : `name:${siegeGuildKey(guild.name)}`))
+    .filter((key) => key !== "name:")
+    .sort();
+  return `s:${info.siegeId}:${guilds.join("|")}`;
 }
 
 function timeSeconds(value: unknown): number {

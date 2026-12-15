@@ -65,6 +65,7 @@ const {
   EMPTY_LEADER_FILTER, matchesLeader, isLeaderFilterActive,
   analyzeSiegeBattles, recommendSiegeCounters, recommendSiegeDefenses, siegeDefenseVariants,
   normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
+  buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -3986,6 +3987,209 @@ check("持有素材分數：低等級素材分數低於傳說 MAX，分數與達
 
 check("主屬篩選選項涵蓋所有可能的主屬性", () => {
   assert.deepEqual(ENCHANT_MAIN_STATS, [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12]);
+});
+
+/** 賽季記錄 / 對局摘要的測試資料（三方公會，我方第 3 名 +13 獎牌） */
+function siegeSummaryFixture(extra = {}) {
+  return normalizeMatchSummary({
+    match_id: 2025120523000001,
+    siege_id: 2025120523,
+    season: 23,
+    match_start_time: 1796300000,
+    match_finish_time: 1796400000,
+    my_guild_id: 87876,
+    my_guild_name: "-惡魔卡普拉-",
+    guilds: [
+      { id: 87876, name: "-惡魔卡普拉-", score: 13390.56, pos: 3, rating: 4003, match_score_increment: 13 },
+      { id: 111, name: "DAWN", score: 16071.93, pos: 1, rating: 4003, match_score_increment: -5 },
+      { id: 222, name: "Nôn Lá Squad", score: 14000, pos: 2, rating: 4003, match_score_increment: 4 },
+    ],
+    ...extra,
+  });
+}
+
+/** 一場我方進攻的戰報（battleKey = siege_id:match_id:log_id:base） */
+function siegeBattleFixture(extra = {}) {
+  return {
+    uid: "battle-1",
+    battleType: "Siege",
+    wizardId: 1001,
+    wizardName: "Me",
+    guildId: 87876,
+    guildName: "-惡魔卡普拉-",
+    oppGuildId: 111,
+    oppGuildName: "DAWN",
+    oppWizardId: 2002,
+    oppWizardName: "Enemy",
+    battleKey: "2025120523:2025120523000001:202512052300000001:1",
+    time: 1796350000,
+    win: true,
+    rank: 4003,
+    defense: [101, 102, 103],
+    counter: [201, 202, 203],
+    ...extra,
+  };
+}
+
+check("siege: 只有賽季記錄（0 戰報）也能建立對局、名次與獎牌", () => {
+  const summary = siegeSummaryFixture();
+  assert.ok(summary, "外掛的 snake_case 對局摘要要能正規化");
+  assert.equal(summary.matchId, 2025120523000001);
+  assert.equal(summary.siegeId, 2025120523);
+  assert.equal(summary.season, 23);
+  assert.equal(summary.start, 1796300000);
+  assert.equal(summary.end, 1796400000);
+  assert.equal(summary.myGuildId, 87876);
+  assert.equal(summary.guilds.length, 3);
+  assert.equal(summary.guilds[0].increment, 13, "match_score_increment 要保留");
+
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [summary]);
+  assert.equal(matches.length, 1);
+  const match = matches[0];
+  assert.equal(match.key, "m:2025120523000001");
+  assert.equal(match.battles.length, 0);
+  assert.equal(match.hasSummary, true);
+  assert.deepEqual(match.guilds.map((guild) => guild.name), ["DAWN", "Nôn Lá Squad", "-惡魔卡普拉-"]);
+  assert.equal(match.ourRank, 3);
+  assert.equal(match.increment, 13);
+  assert.deepEqual(match.opponents.map((opponent) => opponent.name), ["DAWN", "Nôn Lá Squad"]);
+  assert.equal(match.season, 23);
+  assert.equal(siegeMatchKey(summary), "m:2025120523000001");
+});
+
+check("siege: 戰報與賽季記錄用同一個 match_id 合併成一場對局", () => {
+  const battle = siegeBattleFixture();
+  const matches = buildSiegeMatches([battle], "-惡魔卡普拉-", [siegeSummaryFixture()]);
+  assert.equal(matches.length, 1);
+  const match = matches[0];
+  assert.equal(match.battles.length, 1, "戰報要補進同一場對局");
+  assert.equal(match.offense, 1);
+  assert.equal(match.defense, 0);
+  assert.equal(match.wins, 1);
+  assert.equal(match.losses, 0);
+  assert.equal(match.hasSummary, true);
+  assert.equal(match.ourRank, 3);
+  assert.equal(match.increment, 13);
+  assert.deepEqual(match.opponents.map((opponent) => opponent.name), ["DAWN", "Nôn Lá Squad"]);
+});
+
+check("siege: 沒有存檔公會名稱時用上傳者的公會 id 判斷名次", () => {
+  const matches = buildSiegeMatches([], "", [siegeSummaryFixture()]);
+  assert.equal(matches[0].ourRank, 3);
+  assert.equal(matches[0].increment, 13);
+});
+
+check("siege: 對局列表依結束時間排序，公會名稱比對忽略零寬字元", () => {
+  const older = siegeSummaryFixture({ match_id: 2025113023000001, match_finish_time: 1796000000 });
+  const newer = siegeSummaryFixture({ match_id: 2025120723000001, match_finish_time: 1797000000 });
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [older, newer].filter(Boolean));
+  assert.deepEqual(matches.map((match) => match.matchId), [2025120723000001, 2025113023000001]);
+  assert.equal(siegeGuildKey("  -惡魔\u200b卡普拉- "), "-惡魔卡普拉-");
+});
+
+check("siege: 同一場對局的重複來源（其中一邊沒有 match_id）會合併成一場", () => {
+  const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
+  const guildRows = [
+    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, increment: 12 },
+    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003, increment: 20 },
+    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003, increment: -8 },
+  ];
+  const start = at("2026-12-14T12:00:00");
+  const finish = at("2026-12-15T11:00:00");
+  const withId = normalizeMatchSummary({
+    match_id: 2026121402000001,
+    siege_id: 2026121402,
+    season: 23,
+    start,
+    end: finish,
+    my_guild_id: 87876,
+    guilds: guildRows,
+  });
+  // 「賽季記錄」的完成對局：時間相同、公會相同，但沒有 match_id
+  const withoutId = normalizeMatchSummary({
+    siege_id: 2026121402,
+    start,
+    end: at("2026-12-15T03:29:00"),
+    my_guild_id: 87876,
+    guilds: guildRows,
+  });
+  assert.equal(withoutId.matchId, 0);
+  const battles = [
+    {
+      ...siegeBattleFixture(),
+      uid: "dup-1",
+      battleKey: "2026121402:2026121402000001:202612140200000001:1",
+      time: at("2026-12-14T14:32:00"),
+      win: true,
+      oppGuildId: 3001,
+      oppGuildName: "- Exotic -",
+    },
+    {
+      ...siegeBattleFixture(),
+      uid: "dup-2",
+      battleKey: "2026121402:2026121402000001:202612140200000002:1",
+      time: at("2026-12-15T01:10:00"),
+      win: true,
+      oppGuildId: 3002,
+      oppGuildName: "Ørphanage",
+    },
+  ];
+
+  const matches = buildSiegeMatches(battles, "-惡魔卡普拉-", [withId, withoutId]);
+  assert.equal(matches.length, 1, "同一場對局只留一筆");
+  const match = matches[0];
+  assert.equal(match.battles.length, 2);
+  assert.equal(match.offense, 2);
+  assert.equal(match.defense, 0);
+  assert.equal(match.wins, 2);
+  assert.equal(match.ourRank, 2);
+  assert.equal(match.increment, 12);
+  assert.equal(match.hasSummary, true);
+  assert.equal(match.end, finish, "保留較晚的結束時間（賽程結束時間）");
+  assert.deepEqual(match.opponents.map((item) => item.name), ["- Exotic -", "Ørphanage"]);
+});
+
+check("siege: 同樣三方公會但時間不重疊（隔一週再遇）不合併", () => {
+  const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
+  const guildRows = [
+    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, increment: 12 },
+    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003, increment: 20 },
+    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003, increment: -8 },
+  ];
+  const first = normalizeMatchSummary({
+    match_id: 2026120702000001,
+    siege_id: 2026120702,
+    guilds: guildRows,
+    start: at("2026-12-07T12:00:00"),
+    end: at("2026-12-08T11:00:00"),
+  });
+  const second = normalizeMatchSummary({
+    match_id: 2026121402000001,
+    siege_id: 2026121402,
+    guilds: guildRows,
+    start: at("2026-12-14T12:00:00"),
+    end: at("2026-12-15T11:00:00"),
+  });
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [first, second]);
+  assert.equal(matches.length, 2);
+  assert.deepEqual(matches.map((match) => match.matchId), [2026121402000001, 2026120702000001]);
+});
+
+check("siege: 進行中的對局不顯示名次 / 獎牌", () => {
+  const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
+  const finish = at("2026-12-15T11:00:00");
+  const match = { start: at("2026-12-14T12:00:00"), end: finish };
+  assert.equal(siegeMatchLive(match, at("2026-12-15T03:00:00")), true, "結束時間還沒到 = 進行中");
+  assert.equal(siegeMatchLive(match, finish), false, "結束時間到了 = 已結束");
+  assert.equal(siegeMatchLive(match, finish + 1), false);
+  assert.equal(siegeMatchLive({ end: 0 }, finish), false, "沒有結束時間時不判定為進行中");
+});
+
+check("siege: mergeSiegeBattles 重複戰報只留一筆（對局摘要不影響去重）", () => {
+  const battle = siegeBattleFixture();
+  const merged = mergeSiegeBattles([battle], [{ ...battle, time: battle.time - 10, win: false }]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].win, true, "重複上傳時保留原本的紀錄");
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);

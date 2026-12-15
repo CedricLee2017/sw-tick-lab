@@ -77,6 +77,8 @@ export * from "../src/lib/deckSetup";
 export * from "../src/lib/librarySync";
 export * from "../src/lib/siege";
 export * from "../src/lib/siegeAdvice";
+export * from "../src/lib/siegeBattleCore";
+export * from "../src/lib/siegeMatches";
 export * from "../src/lib/bestiary";
 export { parseAccountJSON, exportAccount } from "../src/lib/parse";
 export { default as MONSTERS } from "../src/data/monsters.json";

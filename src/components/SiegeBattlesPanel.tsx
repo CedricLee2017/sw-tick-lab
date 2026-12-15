@@ -22,6 +22,7 @@ import {
   type SiegeBattle,
   type SiegeBuildSnapshot,
   type SiegeBuildUnit,
+  type SiegeMatchSummary,
 } from "../lib/siegeBattleCore";
 import {
   clearLocalSiegeBattles,
@@ -33,6 +34,7 @@ import {
 import {
   buildSiegeMatches,
   normalizeGuildName,
+  siegeMatchLive,
   siegeOpponentLabel,
   siegeSeasonLabel,
   siegeSideOf,
@@ -41,6 +43,11 @@ import { Modal, MonsterIcon } from "./ui";
 import { SiegeBuildModal } from "./SiegeBuildModal";
 
 const PAGE_SIZE = 60;
+
+/** 獎牌數顯示：+13 / -5 / 0 */
+function medalText(value: number): string {
+  return value > 0 ? `+${value}` : String(value);
+}
 
 function monsterName(id: number): string {
   return MONSTER_MAP.get(id)?.name ?? `#${id}`;
@@ -232,6 +239,7 @@ export function SiegeBattlesPanel() {
 
   const [scope, setScope] = useState<"mine" | "guild">("mine");
   const [remote, setRemote] = useState<SiegeBattle[]>([]);
+  const [matchSummaries, setMatchSummaries] = useState<SiegeMatchSummary[]>([]);
   const [local, setLocal] = useState<SiegeBattle[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -265,13 +273,20 @@ export function SiegeBattlesPanel() {
   const fetchRemote = useCallback(async () => {
     if (!user) {
       setRemote([]);
+      setMatchSummaries([]);
       return;
     }
     setLoading(true);
     setError(null);
+    const guildName = scope === "guild" ? account?.guild ?? "" : "";
     try {
-      const res = await api.siegeBattles(scope, scope === "guild" ? account?.guild ?? "" : "", 500);
-      setRemote(res.battles);
+      const [battles, matches] = await Promise.all([
+        api.siegeBattles(scope, guildName, 500),
+        // 對局摘要（賽季記錄）失敗時不影響戰報列表
+        api.siegeMatches(scope, guildName).catch(() => ({ matches: [] as SiegeMatchSummary[] })),
+      ]);
+      setRemote(battles.battles);
+      setMatchSummaries(matches.matches);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "讀取雲端據點戰紀錄失敗");
     } finally {
@@ -312,7 +327,10 @@ export function SiegeBattlesPanel() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
   }, [account?.guild, allBattles]);
 
-  const matches = useMemo(() => buildSiegeMatches(allBattles, myGuild), [allBattles, myGuild]);
+  const matches = useMemo(
+    () => buildSiegeMatches(allBattles, myGuild, matchSummaries),
+    [allBattles, myGuild, matchSummaries],
+  );
   const selected = useMemo(
     () => matches.find((match) => match.key === selectedMatch) ?? null,
     [matches, selectedMatch],
@@ -495,6 +513,7 @@ export function SiegeBattlesPanel() {
             </div>
             <div className="card-sub">
               自動收集據點進攻 / 防守紀錄；在遊戲內查看據點防守、攻擊隊伍或戰報時就會上傳，不一定要自己打完一場。
+              開過「賽季記錄」也會上傳三方公會、名次與獎牌，所以沒有戰報的對局也會顯示。
               也可以手動匯入 SWGT 3MDC JSON 或 full_log.txt。目前顯示{scope === "guild" ? "同公會" : "我的"}紀錄。
             </div>
           </div>
@@ -623,7 +642,9 @@ export function SiegeBattlesPanel() {
                   <br />
                   2. 外掛設定的網站網址填 <span className="mono">{siteUrl}</span>，貼上剛剛產生的 <span className="mono">swt_…</span> 金鑰。
                   <br />
-                  3. 在遊戲內查看據點防守、攻擊隊伍或戰報，外掛會自動上傳；回到這頁按「重新整理」。
+                  3. 在遊戲內查看據點防守、攻擊隊伍、戰報或「賽季記錄」，外掛會自動上傳；回到這頁按「重新整理」。
+                  <br />
+                  4. 只開過「賽季記錄」也會上傳三方公會、名次與獎牌，就算 0 場戰報也能看到對局。
                 </div>
               </>
             ) : (
@@ -679,7 +700,18 @@ export function SiegeBattlesPanel() {
                   </button>
                   <span className="row" style={{ gap: 6 }}>
                     <span className="chip gold">{selected.season ? `第${selected.season}季` : "賽季 —"}</span>
-                    {selected.ourRank && <span className="chip gold">第{selected.ourRank}名</span>}
+                    {siegeMatchLive(selected) ? (
+                      <span className="chip">進行中 · 名次未定</span>
+                    ) : (
+                      <>
+                        {selected.ourRank && <span className="chip gold">第{selected.ourRank}名</span>}
+                        {selected.increment != null && (
+                          <span className={`chip ${selected.increment < 0 ? "red" : "green"}`}>
+                            {medalText(selected.increment)} 獎牌
+                          </span>
+                        )}
+                      </>
+                    )}
                   </span>
                 </div>
 
@@ -694,29 +726,70 @@ export function SiegeBattlesPanel() {
                   </div>
                 </div>
 
-                <div className="row between wrap" style={{ gap: 8 }}>
-                  <span className="tabs">
-                    <button type="button" className={`tab ${matchSide === "all" ? "active" : ""}`} onClick={() => setMatchSide("all")}>
-                      全部 ({selected.battles.length})
-                    </button>
-                    <button type="button" className={`tab ${matchSide === "offense" ? "active" : ""}`} onClick={() => setMatchSide("offense")}>
-                      我方進攻 ({selected.offense})
-                    </button>
-                    <button type="button" className={`tab ${matchSide === "defense" ? "active" : ""}`} onClick={() => setMatchSide("defense")}>
-                      我方防守 ({selected.defense})
-                    </button>
-                  </span>
-                  <span className="tiny dim">
-                    我方 {selected.wins}W / {selected.losses}L
-                  </span>
-                </div>
+                {selected.guilds.length >= 2 && (
+                  <div className="siege-match-guilds">
+                    {selected.guilds.map((guild, index) => {
+                      const mine = Boolean(myGuild) && normalizeGuildName(guild.name) === normalizeGuildName(myGuild);
+                      return (
+                        <div key={`${guild.id}-${guild.name}`} className={`siege-match-guild ${mine ? "is-mine" : ""}`}>
+                          <span className="siege-match-pos">{index + 1}</span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="siege-match-name">
+                              {guild.name || `#${guild.id}`}
+                              {mine ? " · 我方" : ""}
+                            </div>
+                            <div className="tiny dim">
+                              {[
+                                guild.rating ? siegeRankLabel(guild.rating) : "",
+                                guild.score ? `${Math.round(guild.score).toLocaleString("zh-TW")} 分` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || "—"}
+                            </div>
+                          </div>
+                          {!siegeMatchLive(selected) && guild.increment != null && (
+                            <span className={`chip ${guild.increment < 0 ? "red" : "gold"}`}>
+                              {medalText(guild.increment)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-                {matchRows.length === 0 ? (
+                {selected.battles.length === 0 ? (
                   <div className="empty tiny" style={{ padding: "20px 16px" }}>
-                    這場對局沒有符合的紀錄。
+                    這場對局還沒有戰報。對局摘要已從賽季記錄取得；在遊戲內打開「戰報」或查看據點防守 /
+                    攻擊隊伍後，外掛會自動補上進攻與防守紀錄。
                   </div>
                 ) : (
-                  <BattleTable rows={matchRows} onDetail={setDetail} myGuild={myGuild} />
+                  <>
+                    <div className="row between wrap" style={{ gap: 8 }}>
+                      <span className="tabs">
+                        <button type="button" className={`tab ${matchSide === "all" ? "active" : ""}`} onClick={() => setMatchSide("all")}>
+                          全部 ({selected.battles.length})
+                        </button>
+                        <button type="button" className={`tab ${matchSide === "offense" ? "active" : ""}`} onClick={() => setMatchSide("offense")}>
+                          我方進攻 ({selected.offense})
+                        </button>
+                        <button type="button" className={`tab ${matchSide === "defense" ? "active" : ""}`} onClick={() => setMatchSide("defense")}>
+                          我方防守 ({selected.defense})
+                        </button>
+                      </span>
+                      <span className="tiny dim">
+                        我方 {selected.wins}W / {selected.losses}L
+                      </span>
+                    </div>
+
+                    {matchRows.length === 0 ? (
+                      <div className="empty tiny" style={{ padding: "20px 16px" }}>
+                        這場對局沒有符合的紀錄。
+                      </div>
+                    ) : (
+                      <BattleTable rows={matchRows} onDetail={setDetail} myGuild={myGuild} />
+                    )}
+                  </>
                 )}
               </div>
             ) : (
@@ -734,7 +807,7 @@ export function SiegeBattlesPanel() {
 
                 {matches.length === 0 ? (
                   <div className="empty" style={{ padding: "28px 16px" }}>
-                    還沒有對局資料。安裝外掛上傳戰報，或把 3MDC JSON / full_log.txt 拖進來。
+                    還沒有對局資料。安裝外掛上傳戰報 / 賽季記錄，或把 3MDC JSON / full_log.txt 拖進來。
                   </div>
                 ) : (
                   <div className="table-scroll">
@@ -746,12 +819,13 @@ export function SiegeBattlesPanel() {
                           <th>Guild 1（我方）</th>
                           <th>Guild 2</th>
                           <th>Guild 3</th>
-                          <th>名次</th>
+                          <th>名次 / 獎牌</th>
                           <th>詳細資料</th>
                         </tr>
                       </thead>
                       <tbody>
                         {matches.map((match) => {
+                          const live = siegeMatchLive(match);
                           const label = (opponent: (typeof match.opponents)[number] | undefined) => {
                             if (!opponent) return "—";
                             const duplicates =
@@ -772,12 +846,30 @@ export function SiegeBattlesPanel() {
                               <td>
                                 <b>{myGuild || "我方公會"}</b>
                                 <div className="tiny dim">
-                                  {match.offense} 進攻 / {match.defense} 防守 · {match.wins}W / {match.losses}L
+                                  {match.battles.length === 0 && match.hasSummary
+                                    ? "尚無戰報 · 只有對局摘要"
+                                    : `${match.offense} 進攻 / ${match.defense} 防守 · ${match.wins}W / ${match.losses}L`}
                                 </div>
                               </td>
                               <td>{label(match.opponents[0])}</td>
                               <td>{label(match.opponents[1])}</td>
-                              <td>{match.ourRank ? `第${match.ourRank}名` : "—"}</td>
+                              <td>
+                                {live ? (
+                                  <span className="chip">進行中</span>
+                                ) : (
+                                  <>
+                                    <div>{match.ourRank ? `第${match.ourRank}名` : "—"}</div>
+                                    {match.increment != null && (
+                                      <div
+                                        className="tiny mono"
+                                        style={{ color: match.increment > 0 ? "var(--gold)" : match.increment < 0 ? "var(--red)" : "var(--muted-2)" }}
+                                      >
+                                        {medalText(match.increment)} 獎牌
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </td>
                               <td>
                                 <button
                                   type="button"

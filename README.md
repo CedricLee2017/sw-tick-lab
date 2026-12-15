@@ -115,7 +115,8 @@
   - **據點戰**：公會頁的第二個分頁，收集據點進攻 / 防守紀錄（雙方三隻魔靈、勝負、公會、時間），可看場次 / 勝率、常用進攻隊與常遇到的防守隊。除了自己打完戰鬥外，只要在遊戲內打開「戰報」，外掛就會直接用 `view_battle_deck_info` 的雙方隊伍建立紀錄；「據點防守 / 攻擊隊伍」畫面則作為舊客戶端的後備配對，不需要自己打。
     - **SWEX 外掛自動上傳**：登入後在頁面產生 `swt_…` 上傳金鑰，把 `public/plugins/swtick-siege.js` 放到 SWEX 的 `plugins` 資料夾並在 Settings 啟用；之後打據點戰會自動上傳到 `POST /api/siege/battles`（Bearer token）。外掛只上傳對戰紀錄與（可關閉的）雙方 3 隻魔靈符礦快照；符礦來自開戰封包、遊戲內查看進攻 / 防守隊伍，或自己的登入存檔，不會上傳完整存檔或整個符文庫。
     - **手動匯入**：也可以拖入 SWGT 外掛存下來的 `3MDC-*.json`、單場 3MDC JSON，或 SWEX `full_log.txt`；full_log 會優先用 `GetGuildSiegeBattleLog` 的 `view_battle_deck_info` 建立雙方隊伍，舊格式再用 `BattleGuildSiegeStart_v2` + 戰鬥結果配對，未完成的戰鬥不會匯入。
-    - 雲端紀錄存在 D1（`siege_battles`），同公會成員可共享；上傳金鑰只存 SHA-256 hash。資料庫升級：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-006-siege.sql`。
+    - 雲端紀錄存在 D1（`siege_battles`、`siege_matches`），同公會成員可共享；上傳金鑰只存 SHA-256 hash。資料庫升級：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-006-siege.sql`，再加上對局摘要：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-008-siege-matches.sql`。
+    - **賽季記錄 / 對局摘要**：外掛收到 `GetGuildSiegeMatchupInfo`、`GetGuildSiegeMatchupInfoForFinished` 與戰報摘要時，也會把三方公會、分數、名次與賽季獎牌（`match_score_increment`）上傳到 `POST /api/siege/matches`，所以還沒打或沒有任何戰報的對局也會出現在「對局」列表；點進去看得到三方名次與 +N 獎牌。
     - 外掛的 SWEX 封包流程參考 Cerusa 的 `swgt-swex-plugin`（MIT License，Copyright (c) 2020 Cerusa），但為獨立實作，只上傳到 SW Tick Lab，不使用 SWGT 的 API 或金鑰；授權與致謝見 `public/plugins/swtick-siege.LICENSE.txt`。
 - **魔靈圖鑑**：收錄 1987 隻魔靈（含未覺醒 / 覺醒 / 二覺形態）的基礎數值、覺醒狀態、類型、隊長技與技能。可依名稱、屬性、原生星級、覺醒狀態、類型排序，並用技能名稱、S1–S4、主動 / 被動、全體 / 單體、段數、冷卻、成長屬性與技能效果（暈眩、破防、拉條、免疫…）篩選；技能效果可複選，並切換「符合任一」或「同一招同時具備全部」。另有**隊長技篩選**：可依隊長技類型（體力 / 攻擊 / 防禦 / 速度 / 暴擊率 / 暴傷 / 抵抗 / 命中）、適用範圍（一般 / 屬性 / 公會 / 競技場 / 地下城）、屬性限制與數值下限篩選，卡片與詳情都會顯示隊長技。魔靈詳情會列出完整技能說明、效果與倍率；帳號內已擁有的魔靈會標示數量並可直接帶入配符，也能一鍵再加入一隻成自訂魔靈（名稱會自動加上數字）。
 - **我的魔靈**：你的魔靈盒與目前配裝、已裝備符文 / 神器與速度；可新增自訂魔靈、查看詳情或帶入配符。因為遊戲中同一隻魔靈可以重複練，重複新增時會自動在名稱後面加數字（例如「水仙人2」→「水仙人3」）；新增視窗與魔靈詳情都能修改名稱，符文 / 神器的擁有者也會跟著顯示自訂名稱。
