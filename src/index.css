@@ -2434,6 +2434,18 @@ p { margin: 0; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.siege-match-filters {
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: rgba(11, 17, 32, .35);
+}
+.siege-match-filters .select { max-width: 100%; }
+@media (max-width: 560px) {
+  .siege-match-filters { gap: 6px; }
+  .siege-match-filters .select { flex: 1 1 140px; width: auto !important; }
+}
 
 /* ── RTA Deck · SWC sample ───────────────────────── */
 .swc-sample-grid {

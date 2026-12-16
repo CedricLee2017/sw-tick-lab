@@ -372,3 +372,77 @@ export function buildSiegeMatches(
 
   return merged.sort((a, b) => (b.end || 0) - (a.end || 0));
 }
+
+/** 對局詳情的成員身分：防守紀錄的 wizard 是對手、oppWizard 才是我方。 */
+export function siegeMemberOf(
+  battle: SiegeBattle,
+  side: SiegeSide,
+  mine: boolean,
+): { key: string; name: string } {
+  const ours = side !== "defense";
+  const useWizard = mine === ours;
+  const id = useWizard ? battle.wizardId : battle.oppWizardId;
+  const name = (useWizard ? battle.wizardName : battle.oppWizardName) || (id ? `#${id}` : "");
+  const key = id ? `id:${id}` : name ? `name:${name}` : "";
+  return { key, name };
+}
+
+/** 對局詳情的成員篩選選項（只列出這場對局實際出現過的成員）。 */
+export function siegeMemberOptions(
+  battles: SiegeBattle[],
+  myGuild: string,
+  mine: boolean,
+): Array<{ value: string; label: string }> {
+  const map = new Map<string, string>();
+  for (const battle of battles) {
+    const { key, name } = siegeMemberOf(battle, siegeSideOf(battle, myGuild), mine);
+    if (!key) continue;
+    map.set(key, name);
+  }
+  return [...map.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** 對局詳情的魔靈篩選選項（雙方隊伍出現過的魔靈 id，名稱由前端對應）。 */
+export function siegeMonsterIds(battles: SiegeBattle[]): number[] {
+  const ids = new Set<number>();
+  for (const battle of battles) {
+    for (const id of [...battle.counter, ...battle.defense]) {
+      if (id) ids.add(id);
+    }
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
+export interface SiegeBattleFilter {
+  /** 我方視角的分頁；"all" 表示不限制 */
+  side?: SiegeSide | "all";
+  /** siegeMemberOptions(..., true) 的值；"all" / 空字串表示不限制 */
+  member?: string;
+  /** siegeMemberOptions(..., false) 的值；"all" / 空字串表示不限制 */
+  oppMember?: string;
+  /** 只看隊伍（進攻隊或防守隊）含有這隻魔靈的紀錄；0 表示不限制 */
+  monsterId?: number;
+}
+
+/** 依分頁與成員 / 魔靈條件篩選戰報（條件之間是 AND）。 */
+export function siegeFilterBattles(
+  battles: SiegeBattle[],
+  myGuild: string,
+  filter: SiegeBattleFilter = {},
+): SiegeBattle[] {
+  const side = filter.side ?? "all";
+  const member = filter.member && filter.member !== "all" ? filter.member : "";
+  const oppMember = filter.oppMember && filter.oppMember !== "all" ? filter.oppMember : "";
+  const monsterId = filter.monsterId ?? 0;
+  if (side === "all" && !member && !oppMember && !monsterId) return battles;
+  return battles.filter((battle) => {
+    const battleSide = siegeSideOf(battle, myGuild);
+    if (side !== "all" && battleSide !== side) return false;
+    if (member && siegeMemberOf(battle, battleSide, true).key !== member) return false;
+    if (oppMember && siegeMemberOf(battle, battleSide, false).key !== oppMember) return false;
+    if (monsterId && !battle.counter.includes(monsterId) && !battle.defense.includes(monsterId)) return false;
+    return true;
+  });
+}

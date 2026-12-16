@@ -34,7 +34,10 @@ import {
 import {
   buildSiegeMatches,
   normalizeGuildName,
+  siegeFilterBattles,
   siegeMatchLive,
+  siegeMemberOptions,
+  siegeMonsterIds,
   siegeOpponentLabel,
   siegeSeasonLabel,
   siegeSideOf,
@@ -54,6 +57,13 @@ function medalText(value: number): string {
 
 function monsterName(id: number): string {
   return MONSTER_MAP.get(id)?.name ?? `#${id}`;
+}
+
+/** 對局詳情的魔靈篩選選項（名稱 / 圖示對應交給前端）。 */
+function monsterOptionsOf(battles: SiegeBattle[]): Array<{ value: string; label: string }> {
+  return siegeMonsterIds(battles)
+    .map((id) => ({ value: String(id), label: monsterName(id) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 function teamKey(ids: number[]): string {
@@ -279,6 +289,9 @@ export function SiegeBattlesPanel() {
   const [view, setView] = useState<"matches" | "list">("matches");
   const [selectedMatch, setSelectedMatch] = useState<string | null>(null);
   const [matchSide, setMatchSide] = useState<"all" | "offense" | "defense">("all");
+  const [matchMember, setMatchMember] = useState("all");
+  const [matchOppMember, setMatchOppMember] = useState("all");
+  const [matchMonster, setMatchMonster] = useState("all");
   const [matchShow, setMatchShow] = useState(MATCH_PAGE);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -354,13 +367,37 @@ export function SiegeBattlesPanel() {
     () => matches.find((match) => match.key === selectedMatch) ?? null,
     [matches, selectedMatch],
   );
+  /** 對局詳情的篩選選項（只列出這場對局實際出現過的成員 / 魔靈） */
+  const matchFilterOptions = useMemo(() => {
+    const battles = selected?.battles ?? [];
+    return {
+      members: siegeMemberOptions(battles, myGuild, true),
+      opponents: siegeMemberOptions(battles, myGuild, false),
+      monsters: monsterOptionsOf(battles),
+    };
+  }, [selected, myGuild]);
+
   const matchRows = useMemo(
     () =>
       selected
-        ? selected.battles.filter((battle) => matchSide === "all" || siegeSideOf(battle, myGuild) === matchSide)
+        ? siegeFilterBattles(selected.battles, myGuild, {
+            side: matchSide,
+            member: matchMember,
+            oppMember: matchOppMember,
+            monsterId: matchMonster === "all" ? 0 : Number(matchMonster),
+          })
         : [],
-    [selected, matchSide, myGuild],
+    [selected, matchSide, myGuild, matchMember, matchOppMember, matchMonster],
   );
+
+  const matchFiltered = matchMember !== "all" || matchOppMember !== "all" || matchMonster !== "all";
+  const matchSideTotal = !selected
+    ? 0
+    : matchSide === "offense"
+      ? selected.offense
+      : matchSide === "defense"
+        ? selected.defense
+        : selected.battles.length;
 
   useEffect(() => {
     if (selectedMatch && !matches.some((match) => match.key === selectedMatch)) setSelectedMatch(null);
@@ -368,7 +405,14 @@ export function SiegeBattlesPanel() {
 
   useEffect(() => {
     setMatchShow(MATCH_PAGE);
-  }, [selectedMatch, matchSide]);
+  }, [selectedMatch, matchSide, matchMember, matchOppMember, matchMonster]);
+
+  useEffect(() => {
+    // 換一場對局時把篩選清掉，避免沿用上一場的成員 / 魔靈
+    setMatchMember("all");
+    setMatchOppMember("all");
+    setMatchMonster("all");
+  }, [selectedMatch]);
 
   const stats = useMemo(() => {
     const wins = allBattles.filter((battle) => siegeWinOf(battle, myGuild)).length;
@@ -809,9 +853,75 @@ export function SiegeBattlesPanel() {
                       </span>
                     </div>
 
+                    <div className="row wrap siege-match-filters" style={{ gap: 8 }}>
+                      <span className="tiny dim">篩選</span>
+                      <select
+                        className="select"
+                        style={{ width: 170 }}
+                        value={matchMember}
+                        onChange={(e) => setMatchMember(e.target.value)}
+                        title="只看某位公會成員的紀錄"
+                      >
+                        <option value="all">公會成員：全部</option>
+                        {matchFilterOptions.members.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="select"
+                        style={{ width: 170 }}
+                        value={matchOppMember}
+                        onChange={(e) => setMatchOppMember(e.target.value)}
+                        title="只看某位敵方公會成員的紀錄"
+                      >
+                        <option value="all">敵方成員：全部</option>
+                        {matchFilterOptions.opponents.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="select"
+                        style={{ width: 170 }}
+                        value={matchMonster}
+                        onChange={(e) => setMatchMonster(e.target.value)}
+                        title="只看隊伍中含有這隻魔靈的紀錄"
+                      >
+                        <option value="all">魔靈：全部</option>
+                        {matchFilterOptions.monsters.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      {matchFiltered && (
+                        <>
+                          <span className="chip muted">
+                            {matchRows.length} / {matchSideTotal} 筆
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => {
+                              setMatchMember("all");
+                              setMatchOppMember("all");
+                              setMatchMonster("all");
+                            }}
+                          >
+                            清除篩選
+                          </button>
+                        </>
+                      )}
+                    </div>
+
                     {matchRows.length === 0 ? (
                       <div className="empty tiny" style={{ padding: "20px 16px" }}>
-                        這場對局沒有符合的紀錄。
+                        {matchFiltered
+                          ? "沒有符合篩選條件的紀錄，試試「清除篩選」。"
+                          : "這場對局沒有符合的紀錄。"}
                       </div>
                     ) : (
                       <>

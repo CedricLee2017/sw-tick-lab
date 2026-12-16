@@ -66,7 +66,7 @@ const {
   analyzeSiegeBattles, recommendSiegeCounters, recommendSiegeDefenses, siegeDefenseVariants,
   normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
-  normalizeSiegeBattle, siegeWinOf,
+  normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4347,6 +4347,87 @@ check("siege: 防守戰報的勝負要從我方角度計算", () => {
   assert.equal(siegeWinOf(defenseBattle, "-惡魔卡普拉-"), false);
   assert.equal(siegeWinOf({ ...defenseBattle, win: false }, "-惡魔卡普拉-"), true);
   assert.equal(siegeWinOf(siegeBattleFixture(), "-惡魔卡普拉-"), true, "進攻紀錄維持原判定");
+});
+
+check("siege: 對局紀錄可依成員 / 敵方成員 / 魔靈篩選", () => {
+  const mine = "-惡魔卡普拉-";
+  const attack = siegeBattleFixture(); // 我方 Me 打 Enemy（counter 201/202/203）
+  const attack2 = siegeBattleFixture({
+    uid: "battle-2",
+    wizardId: 1002,
+    wizardName: "Mate",
+    oppWizardId: 2003,
+    oppWizardName: "Enemy2",
+    counter: [201, 205, 206],
+    defense: [103, 104, 105],
+    win: false,
+  });
+  // 防守紀錄：wizard 是對手 Enemy、oppWizard 才是我方 Me
+  const defense = siegeBattleFixture({
+    uid: "battle-3",
+    battleType: "SiegeObserver",
+    wizardId: 2002,
+    wizardName: "Enemy",
+    guildId: 111,
+    guildName: "DAWN",
+    oppWizardId: 1001,
+    oppWizardName: "Me",
+    oppGuildId: 87876,
+    oppGuildName: mine,
+    counter: [],
+    defense: [101, 102, 107],
+    win: false,
+  });
+  const battles = [attack, attack2, defense];
+
+  const members = siegeMemberOptions(battles, mine, true);
+  assert.deepEqual(
+    members.map((option) => option.label).sort(),
+    ["Mate", "Me"],
+    "我方成員選項：防守紀錄要用 oppWizard（我方守方）",
+  );
+  const opponents = siegeMemberOptions(battles, mine, false);
+  assert.deepEqual(
+    opponents.map((option) => option.label).sort(),
+    ["Enemy", "Enemy2"],
+    "敵方成員選項：防守紀錄要用 wizard（對手進攻方）",
+  );
+  assert.deepEqual(siegeMonsterIds(battles), [101, 102, 103, 104, 105, 107, 201, 202, 203, 205, 206]);
+
+  const meKey = siegeMemberOf(attack, "offense", true).key;
+  assert.equal(meKey, "id:1001");
+  assert.equal(siegeMemberOf(defense, "defense", true).key, "id:1001", "防守紀錄的我方成員是 oppWizard");
+  assert.equal(siegeMemberOf(defense, "defense", false).key, "id:2002", "防守紀錄的敵方成員是 wizard");
+
+  const all = siegeFilterBattles(battles, mine, {});
+  assert.equal(all.length, 3, "沒有條件時原樣回傳");
+
+  const offenseOnly = siegeFilterBattles(battles, mine, { side: "offense" });
+  assert.deepEqual(offenseOnly.map((battle) => battle.uid), ["battle-1", "battle-2"]);
+
+  const byMember = siegeFilterBattles(battles, mine, { member: "id:1001" });
+  assert.deepEqual(byMember.map((battle) => battle.uid), ["battle-1", "battle-3"], "Me 的進攻與防守紀錄都要出現");
+
+  const byOppMember = siegeFilterBattles(battles, mine, { oppMember: "id:2002" });
+  assert.deepEqual(byOppMember.map((battle) => battle.uid), ["battle-1", "battle-3"], "同一敵人的進攻與防守紀錄");
+
+  const byMonster = siegeFilterBattles(battles, mine, { monsterId: 205 });
+  assert.deepEqual(byMonster.map((battle) => battle.uid), ["battle-2"]);
+
+  const defenseMonster = siegeFilterBattles(battles, mine, { monsterId: 101 });
+  assert.deepEqual(defenseMonster.map((battle) => battle.uid), ["battle-1", "battle-3"], "進攻隊與防守隊的魔靈都算");
+
+  const combined = siegeFilterBattles(battles, mine, {
+    side: "offense",
+    member: "id:1002",
+    monsterId: 201,
+  });
+  assert.deepEqual(combined.map((battle) => battle.uid), ["battle-2"], "條件之間是 AND");
+
+  const none = siegeFilterBattles(battles, mine, { side: "defense", member: "id:1002" });
+  assert.equal(none.length, 0, "防守分頁不會出現 Mate 的紀錄");
+
+  assert.equal(siegeFilterBattles(battles, mine, { member: "all", oppMember: "all", monsterId: 0 }).length, 3);
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);
