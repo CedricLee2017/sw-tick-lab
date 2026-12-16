@@ -20,6 +20,7 @@
     "data:guild": "node scripts/extract-guild.mjs",
     "set-password": "node scripts/set-password.mjs",
     "test": "node scripts/test-engine.mjs",
+    "rta30": "node scripts/rta30.mjs",
     "deploy": "npm run build && npx wrangler pages deploy dist --project-name sw-tick-lab",
     "dev:api": "npm run build && npx wrangler pages dev dist --port 8788"
   },

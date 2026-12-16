@@ -67,6 +67,7 @@ const {
   normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
+  core30FourSetOf, findRtaCore30Candidates, optimizeRtaCore30,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4428,6 +4429,156 @@ check("siege: 對局紀錄可依成員 / 敵方成員 / 魔靈篩選", () => {
   assert.equal(none.length, 0, "防守分頁不會出現 Mate 的紀錄");
 
   assert.equal(siegeFilterBattles(battles, mine, { member: "all", oppMember: "all", monsterId: 0 }).length, 3);
+});
+
+function core30Rune(id, slot, set, main, subs = []) {
+  return {
+    id,
+    set,
+    slot,
+    grade: 6,
+    level: 15,
+    main: { t: main[0], v: main[1] },
+    prefix: { t: 0, v: 0 },
+    subs: subs.map(([t, v, g = 0]) => ({ t, v, g, gem: 0 })),
+    occupied: 0,
+    ancient: false,
+    locked: false,
+    eff: 0,
+    effMax: 0,
+  };
+}
+
+function core30UnitFixture() {
+  const mk = (id, name, spd) => ({
+    id,
+    name,
+    el: 1,
+    nat: 5,
+    awk: 1,
+    icon: "",
+    hp: 10000,
+    atk: 1000,
+    def: 1000,
+    spd,
+    cr: 15,
+    cd: 50,
+    res: 15,
+    acc: 0,
+  });
+  // 4 件暴走（位置 1/3/4/6）＋2 件意志（位置 2/5）；主屬性：2 速、4 體%、6 體%
+  const mains = { 1: [3, 160], 2: [8, 42], 3: [5, 160], 4: [2, 63], 5: [1, 2448], 6: [2, 63] };
+  const sets = { 1: 13, 2: 15, 3: 13, 4: 13, 5: 15, 6: 13 };
+  const fastRunes = [];
+  const slowRunes = [];
+  let nextId = 1;
+  for (const slot of [1, 2, 3, 4, 5, 6]) {
+    const speedSub = slot === 2 ? [] : slot === 1 && fastRunes.length === 0 ? [[8, 10], [2, 10], [4, 10]] : [[8, 10]];
+    fastRunes.push(core30Rune(nextId++, slot, sets[slot], mains[slot], speedSub));
+    if (slot === 1) slowRunes.push(core30Rune(nextId++, slot, sets[slot], mains[slot], [[8, 5], [2, 10]]));
+    else if (slot === 2) slowRunes.push(core30Rune(nextId++, slot, sets[slot], mains[slot], []));
+    else slowRunes.push(core30Rune(nextId++, slot, sets[slot], mains[slot], [[8, 5]]));
+  }
+  const upgrade = core30Rune(nextId++, 1, 13, mains[1], [[8, 10], [2, 10], [4, 5]]);
+  return {
+    runes: [...fastRunes, ...slowRunes, upgrade],
+    upgradeId: upgrade.id,
+    units: [
+      { id: 5001, master: 1, stars: 6, level: 40, runes: fastRunes.map((r) => r.id), artifacts: [], locked: false },
+      { id: 5002, master: 2, stars: 6, level: 40, runes: slowRunes.map((r) => r.id), artifacts: [], locked: false },
+    ],
+    monsters: new Map([
+      [1, mk(1, "Fast", 100)],
+      [2, mk(2, "Slow", 100)],
+    ]),
+  };
+}
+
+check("rtaCore30: 只認暴走/絕望 4 件 + 意志 2 件", () => {
+  const r = (set) => core30Rune(1, 1, set, [3, 160]);
+  assert.equal(core30FourSetOf([r(13), r(13), r(13), r(13), r(15), r(15)]), 13);
+  assert.equal(core30FourSetOf([r(10), r(10), r(10), r(10), r(15), r(15)]), 10);
+  assert.equal(core30FourSetOf([r(13), r(13), r(13), r(13), r(14), r(15)]), null, "副套裝不是意志");
+  assert.equal(core30FourSetOf([r(13), r(13), r(13), r(15), r(15), r(15)]), null, "不是 4+2");
+  assert.equal(core30FourSetOf([r(13), r(13), r(13), r(13), r(15)]), null, "不足 6 顆");
+});
+
+check("rtaCore30: 從 RTA 最愛與配裝挑出核心候選", () => {
+  const fx = core30UnitFixture();
+  const invalid = [
+    core30Rune(201, 1, 13, [3, 160]),
+    core30Rune(202, 2, 13, [8, 42]),
+    core30Rune(203, 3, 13, [5, 160]),
+    core30Rune(204, 4, 13, [2, 63]),
+    core30Rune(205, 5, 14, [1, 2448]),
+    core30Rune(206, 6, 14, [2, 63]),
+  ];
+  const account = {
+    runes: [...fx.runes, ...invalid],
+    artifacts: [],
+    units: [
+      ...fx.units,
+      { id: 5003, master: 3, stars: 6, level: 40, runes: invalid.map((r) => r.id), artifacts: [], locked: false },
+      { id: 5004, master: 4, stars: 6, level: 40, runes: fx.units[0].runes, artifacts: [], locked: false },
+    ],
+    rta: {
+      favorites: [5001, 5003],
+      loadouts: {
+        5001: { runes: fx.units[0].runes, artifacts: [] },
+        5003: { runes: invalid.map((r) => r.id), artifacts: [] },
+      },
+      runeSync: 0,
+    },
+  };
+  const candidates = findRtaCore30Candidates(account, new Map([...fx.monsters, [3, { ...fx.monsters.get(1), id: 3, name: "Other" }], [4, { ...fx.monsters.get(1), id: 4, name: "NotFav" }]]));
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].unitId, 5001);
+  assert.equal(candidates[0].fourSet, 13);
+  assert.equal(candidates[0].monster.name, "Fast");
+  assert.deepEqual(candidates[0].runes.map((r) => r.slot), [1, 2, 3, 4, 5, 6], "符文要依位置排好");
+});
+
+check("rtaCore30: 兩隻同時配符，維持速度順序並升級可用符文", () => {
+  const fx = core30UnitFixture();
+  const account = {
+    runes: fx.runes,
+    artifacts: [],
+    units: fx.units,
+    rta: {
+      favorites: [5001, 5002],
+      loadouts: {
+        5001: { runes: fx.units[0].runes, artifacts: [] },
+        5002: { runes: fx.units[1].runes, artifacts: [] },
+      },
+      runeSync: 0,
+    },
+  };
+  const result = optimizeRtaCore30(account, fx.monsters, { tolerance: 0.03 });
+  assert.equal(result.selectedCount, 2);
+  assert.equal(result.candidateCount, 2);
+  assert.equal(result.units.length, 2);
+  assert.equal(result.units[0].name, "Fast", "速度較快的排前面");
+  assert.equal(result.units[1].name, "Slow");
+  assert.equal(result.units[0].before.spd, 192);
+  assert.equal(result.units[1].before.spd, 167);
+  assert.ok(result.units[1].stats.spd > result.units[1].before.spd, "Slow 應換上更快的符文");
+  assert.ok(result.units[1].changedSlots.includes(1), "Slow 換了 1 號符文");
+  assert.equal(result.units[1].runeIds[0], fx.upgradeId, "Slow 1 號換成升級符文");
+  assert.ok(result.units[0].stats.spd >= result.units[1].stats.spd, "速度順序維持");
+  assert.ok(result.units[0].stats.spd >= result.units[0].before.spd, "速度不可低於目前");
+  const used = result.units.flatMap((u) => u.runeIds);
+  assert.equal(new Set(used).size, 12, "12 顆符文不可重複");
+  assert.equal(result.units.filter((u) => u.changedSlots.length > 0).length, result.unitsChanged);
+  assert.ok(result.qualityGain > 0, "加權分數應提升");
+
+  // 指定魔靈
+  const only = optimizeRtaCore30(account, fx.monsters, { units: ["slow"] });
+  assert.equal(only.selectedCount, 1);
+  assert.equal(only.units[0].name, "Slow");
+  // 不存在的魔靈 → 警告
+  const missing = optimizeRtaCore30(account, fx.monsters, { units: ["Slow", "NoSuch"] });
+  assert.equal(missing.selectedCount, 1);
+  assert.ok(missing.warnings.some((w) => w.includes("NoSuch")));
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);
