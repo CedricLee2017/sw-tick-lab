@@ -143,6 +143,20 @@ function sameGuild(a: SiegeMatchGuild, b: SiegeMatchGuild): boolean {
 }
 
 /**
+ * 把舊資料裡的賽季獎牌補到新資料上。
+ * 遊戲只有結算封包會給獎牌，摘要 / 戰報都不一定帶著，所以換掉 guilds 時不能直接丟掉。
+ */
+function inheritMedals(guilds: SiegeMatchGuild[], previous: SiegeMatchGuild[]): SiegeMatchGuild[] {
+  if (previous.length === 0) return guilds;
+  return guilds.map((guild) => {
+    if (guild.increment != null) return guild;
+    const old = previous.find((item) => sameGuild(item, guild));
+    if (!old || old.increment == null) return guild;
+    return { ...guild, increment: old.increment, medal: old.medal ?? old.increment };
+  });
+}
+
+/**
  * 判斷兩筆對局是不是同一場：
  * - match_id 相同 → 同一場
  * - 否則要求：同一個 siege（都有值時）、至少兩個公會相同、時間區間重疊
@@ -172,6 +186,8 @@ function mergeIntoMatch(target: SiegeMatch, source: SiegeMatch): void {
   if (source.hasSummary && (!target.hasSummary || target.guilds.length === 0)) {
     target.guilds = source.guilds;
   }
+  // 只有結算封包有獎牌；兩邊都有 guilds 時，把來源的獎牌補到缺少的那邊
+  if (source.guilds.length > 0) target.guilds = inheritMedals(target.guilds, source.guilds);
   const starts = [target.start, source.start].filter((time) => time > 0);
   const ends = [target.end, source.end].filter((time) => time > 0);
   if (starts.length) target.start = Math.min(...starts);
@@ -231,7 +247,7 @@ export function buildSiegeMatches(
   /** 把對局資訊（三方公會 / 分數 / 時間）套到對局上；摘要優先，戰報只補空缺。 */
   const applyInfo = (match: SiegeMatch, info: SiegeMatchInfo, overwrite: boolean) => {
     const guilds = sortGuilds(info.guilds.map((guild) => ({ ...guild })));
-    if (overwrite || match.guilds.length === 0) match.guilds = guilds;
+    if (overwrite || match.guilds.length === 0) match.guilds = inheritMedals(guilds, match.guilds);
     if (guilds.length >= 2) match.hasSummary = true;
     const myGuildId = (info as SiegeMatchSummary).myGuildId;
     if (myGuildId) match.myGuildId = myGuildId;

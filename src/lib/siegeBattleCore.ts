@@ -37,8 +37,14 @@ export interface SiegeMatchGuild {
   /** 遊戲回傳的 pos_id（1 / 2 / 3） */
   pos?: number;
   rating?: number;
-  /** 這場對局結束後的賽季獎牌增減（封包的 match_score_increment，例如 +13） */
+  /**
+   * 這場對局結束後的賽季獎牌增減（例如 +8）。
+   * 只來自外掛標記的 `medal`（guildsiege_score_var）；舊資料的 `increment` 是
+   * `match_score_increment`（對局內分數增量），不能拿來當獎牌。
+   */
   increment?: number;
+  /** 獎牌來源標記：有這個欄位才代表 increment 是真正的賽季積分增減 */
+  medal?: number;
 }
 
 /** GetGuildSiegeBattleLog 的 guild_info_list：三方對局的三個公會與分數 */
@@ -202,6 +208,16 @@ export function normalizeBuildSnapshot(value: unknown): SiegeBuildSnapshot | nul
   return snapshot;
 }
 
+/**
+ * 賽季獎牌只能來自 `guildsiege_score_var`（外掛存成 medal / scoreVar）。
+ * `match_score_increment` 是對局內的分數增量，和賽季積分增減不同，不能拿來當獎牌；
+ * 舊資料裡的 `increment` 也沒有來源標記，一律不採用，避免顯示錯誤數字。
+ */
+function medalOf(row: Record<string, unknown>): number | undefined {
+  const value = row.medal ?? row.scoreVar ?? row.score_var ?? row.guildsiege_score_var;
+  return value == null || value === "" ? undefined : num(value);
+}
+
 /** 只保留三方對局需要的公會欄位；舊資料沒有 match 時回傳 null。 */
 export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -213,14 +229,19 @@ export function normalizeMatchInfo(value: unknown): SiegeMatchInfo | null {
     const id = num(row.id ?? row.guild_id);
     const name = text(row.name ?? row.guild_name);
     if (!id && !name) continue;
-    guilds.push({
+    const guild: SiegeMatchGuild = {
       id,
       name,
       score: num(row.score ?? row.match_score),
       pos: num(row.pos ?? row.pos_id),
       rating: num(row.rating ?? row.rating_id),
-      increment: num(row.increment ?? row.match_score_increment),
-    });
+    };
+    const medal = medalOf(row);
+    if (medal != null) {
+      guild.medal = medal;
+      guild.increment = medal;
+    }
+    guilds.push(guild);
   }
   if (guilds.length === 0) return null;
   const info: SiegeMatchInfo = {

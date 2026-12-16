@@ -55,6 +55,29 @@ function rowToMatch(row: MatchRow): SiegeMatchSummary | null {
   });
 }
 
+/** 公會資料是不是同一筆（id 優先，沒有 id 時比對正規化後的名稱）。 */
+function sameGuild(a: SiegeMatchGuild, b: SiegeMatchGuild): boolean {
+  if (a.id && b.id) return a.id === b.id;
+  const name = siegeGuildKey(a.name);
+  return Boolean(name) && name === siegeGuildKey(b.name);
+}
+
+/**
+ * 保留舊資料裡的賽季獎牌；遊戲只會給「自己公會」的 guildsiege_score_var，
+ * 而上傳的對局摘要不一定帶著它，直接覆蓋會把獎牌洗掉。
+ */
+function mergeMatchMedals(guilds: SiegeMatchGuild[], old: unknown): SiegeMatchGuild[] {
+  const previous = Array.isArray(old) ? (old as SiegeMatchGuild[]) : [];
+  if (previous.length === 0) return guilds;
+  return guilds.map((guild) => {
+    if (guild.medal != null) return guild;
+    const found = previous.find((item) => sameGuild(item, guild));
+    // 舊資料沒有 medal 標記，裡面的 increment 是 match_score_increment，不能沿用
+    if (!found || found.medal == null) return guild;
+    return { ...guild, increment: found.medal, medal: found.medal };
+  });
+}
+
 /**
  * GET /api/siege/matches?scope=mine|guild&guild=公會名稱&limit=400
  * 回傳賽季記錄 / 對局摘要；即使該場還沒有任何戰報，也能顯示三方公會與名次。
@@ -180,25 +203,51 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (matches.length > MAX_BATCH) return bad(413, `一次最多 ${MAX_BATCH} 場對局`);
 
   const now = Math.floor(Date.now() / 1000);
-  const statements = matches.map((match) =>
-    env.DB.prepare(
+  const matchKeys = matches.map((match) => siegeMatchKey(match));
+
+  // 先讀回舊資料：獎牌只在上傳賽季紀錄（GetGuildSiegeMatchLog）時才會帶到，
+  // 之後的摘要上傳若沒有獎牌，不能把它蓋掉。
+  const previous = new Map<string, unknown>();
+  try {
+    const placeholders = matchKeys.map((_, index) => `?${index + 2}`).join(", ");
+    const rows = await env.DB.prepare(
+      `SELECT match_uid, guilds_json FROM siege_matches
+       WHERE user_id = ?1 AND match_uid IN (${placeholders})`,
+    )
+      .bind(uploader.userId, ...matchKeys)
+      .all<{ match_uid: string; guilds_json: string }>();
+    for (const row of rows.results ?? []) {
+      try {
+        previous.set(row.match_uid, JSON.parse(row.guilds_json));
+      } catch {
+        /* 舊資料格式壞掉就忽略，用新上傳的為準 */
+      }
+    }
+  } catch (err) {
+    console.error("load siege match medals failed", err instanceof Error ? err.message : err);
+  }
+
+  const statements = matches.map((match) => {
+    const key = siegeMatchKey(match);
+    const guilds = mergeMatchMedals(match.guilds, previous.get(key));
+    return env.DB.prepare(
       `INSERT INTO siege_matches
         (match_uid, user_id, siege_id, match_id, season, start_time, end_time,
          my_guild_id, my_guild_name, guilds_json, guild_keys, created_at, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
        ON CONFLICT(user_id, match_uid) DO UPDATE SET
-         siege_id = excluded.siege_id,
-         match_id = excluded.match_id,
-         season = excluded.season,
-         start_time = excluded.start_time,
-         end_time = excluded.end_time,
-         my_guild_id = excluded.my_guild_id,
-         my_guild_name = excluded.my_guild_name,
+         siege_id = CASE WHEN excluded.siege_id > 0 THEN excluded.siege_id ELSE siege_matches.siege_id END,
+         match_id = CASE WHEN excluded.match_id > 0 THEN excluded.match_id ELSE siege_matches.match_id END,
+         season = COALESCE(excluded.season, siege_matches.season),
+         start_time = CASE WHEN excluded.start_time > 0 THEN excluded.start_time ELSE siege_matches.start_time END,
+         end_time = CASE WHEN excluded.end_time > 0 THEN excluded.end_time ELSE siege_matches.end_time END,
+         my_guild_id = COALESCE(excluded.my_guild_id, siege_matches.my_guild_id),
+         my_guild_name = COALESCE(excluded.my_guild_name, siege_matches.my_guild_name),
          guilds_json = excluded.guilds_json,
          guild_keys = excluded.guild_keys,
          updated_at = excluded.updated_at`,
     ).bind(
-      siegeMatchKey(match),
+      key,
       uploader.userId,
       match.siegeId || 0,
       match.matchId || 0,
@@ -207,12 +256,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       match.end || match.start || 0,
       match.myGuildId || null,
       match.myGuildName || null,
-      JSON.stringify(match.guilds),
-      guildKeys(match.guilds),
+      JSON.stringify(guilds),
+      guildKeys(guilds),
       now,
       now,
-    ),
-  );
+    );
+  });
 
   try {
     let saved = 0;

@@ -13,6 +13,7 @@ import {
   type SiegeBattle,
   type SiegeBuildSnapshot,
   type SiegeBuildSource,
+  type SiegeMatchGuild,
   type SiegeMatchInfo,
 } from "./siegeBattleCore";
 
@@ -148,6 +149,8 @@ class SiegeLogParser {
   private readonly observerAttacks: ObserverAttack[] = [];
   /** 從攻擊 / 防守隊伍詳情、戰鬥開始封包抓到的完整符礦快照 */
   private readonly builds = new Map<string, SiegeBuildSnapshot>();
+  /** 賽季獎牌（key = `siege_id:guild_id`；來自結算封包，只有自己公會的 guildsiege_score_var） */
+  private readonly medals = new Map<string, number>();
   /** 目前這場據點戰的三方公會（MatchupInfo / 戰報 guild_info_list） */
   private currentMatch: SiegeMatchInfo | null = null;
   private viewerWizardId = 0;
@@ -210,6 +213,14 @@ class SiegeLogParser {
       this.ingestRanking(block.response);
       return;
     }
+    if (command === "GetGuildSiegeMatchLog" && block.response) {
+      this.ingestMatchLog(block.response);
+      return;
+    }
+    if ((command === "getGuildSiegeMatchResult" || command === "GetGuildSiegeMatchResult") && block.response) {
+      this.ingestMatchResult(block.response);
+      return;
+    }
     if (command === "SetGuildSiegeBattleReplayData" && block.request) {
       this.ingestReplay(block.request, block.response);
     }
@@ -269,6 +280,48 @@ class SiegeLogParser {
     if (gid && rating) this.guildRatings.set(gid, rating);
   }
 
+  /**
+   * 賽季紀錄（GetGuildSiegeMatchLog）：真正的賽季獎牌在 `guildsiege_score_var`，
+   * 而且是「自己公會」那一筆；記下來讓之後（或先前）匯入的戰報也能顯示。
+   */
+  private ingestMatchLog(resp: any): void {
+    const medals: Array<{ siegeId: number; guildId: number; value: number }> = [];
+    for (const raw of asArray(resp?.guildsiege_match_log_list)) {
+      const entry = raw as any;
+      const siegeId = num(entry?.siege_id);
+      const guildId = num(entry?.guild_id);
+      if (!siegeId || !guildId || entry?.siege_score_var == null) continue;
+      const value = num(entry.siege_score_var);
+      this.medals.set(`${siegeId}:${guildId}`, value);
+      medals.push({ siegeId, guildId, value });
+    }
+    for (const medal of medals) this.applyMedal(medal.siegeId, medal.guildId, medal.value);
+  }
+
+  /** 對局結算畫面（getGuildSiegeMatchResult）：只有 siege_id，用目前登入者的公會補上獎牌。 */
+  private ingestMatchResult(resp: any): void {
+    const result = resp?.guildsiege_match_result || resp;
+    const siegeId = num(result?.siege_id);
+    const guildId = num(this.wizardGuild.get(this.viewerWizardId));
+    if (!siegeId || !guildId || result?.guildsiege_score_var == null) return;
+    const value = num(result.guildsiege_score_var);
+    this.medals.set(`${siegeId}:${guildId}`, value);
+    this.applyMedal(siegeId, guildId, value);
+  }
+
+  /** 把獎牌補到已經匯入的戰報（封包順序不固定，賽季紀錄可能比較晚到）。 */
+  private applyMedal(siegeId: number, guildId: number, value: number): void {
+    for (const battle of this.battles.values()) {
+      const match = battle.match;
+      if (!match || num(match.siegeId) !== siegeId) continue;
+      const guild = match.guilds.find((item) => item.id === guildId);
+      if (guild) {
+        guild.increment = value;
+        guild.medal = value;
+      }
+    }
+  }
+
   private ingestGuilds(resp: any): void {
     for (const wizard of asArray(resp.wizard_info_list)) {
       const row = wizard as any;
@@ -292,7 +345,7 @@ class SiegeLogParser {
   }
 
   private matchInfoFromGuilds(guilds: unknown[], matchId: number, siegeId: number): SiegeMatchInfo | null {
-    const list = asArray(guilds)
+    const list: SiegeMatchGuild[] = asArray(guilds)
       .map((raw) => {
         const guild = raw as any;
         return {
@@ -306,6 +359,13 @@ class SiegeLogParser {
       .filter((guild) => guild.id || guild.name);
     if (list.length < 2) return null;
     list.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (a.pos ?? 0) - (b.pos ?? 0) || a.name.localeCompare(b.name));
+    for (const guild of list) {
+      const medal = this.medals.get(`${siegeId}:${guild.id}`);
+      if (medal != null) {
+        guild.increment = medal;
+        guild.medal = medal;
+      }
+    }
     return { matchId, siegeId, guilds: list };
   }
 
@@ -886,7 +946,12 @@ export async function loadLocalSiegeBattles(): Promise<SiegeBattle[]> {
   try {
     const stored = await get<SiegeBattle[]>(LOCAL_KEY);
     if (!Array.isArray(stored)) return [];
-    return mergeSiegeBattles(stored.filter((row) => row && row.uid));
+    // 舊版外掛曾把 match_score_increment 當成獎牌存進來；重新正規化會丟掉沒有
+    // `medal` 來源標記的 increment，避免本機一直顯示錯誤的賽季獎牌。
+    const normalized = stored
+      .map((row) => normalizeSiegeBattle(row))
+      .filter((row): row is SiegeBattle => Boolean(row && row.uid));
+    return mergeSiegeBattles(normalized);
   } catch {
     return [];
   }

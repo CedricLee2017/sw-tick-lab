@@ -4001,9 +4001,9 @@ function siegeSummaryFixture(extra = {}) {
     my_guild_id: 87876,
     my_guild_name: "-惡魔卡普拉-",
     guilds: [
-      { id: 87876, name: "-惡魔卡普拉-", score: 13390.56, pos: 3, rating: 4003, match_score_increment: 13 },
-      { id: 111, name: "DAWN", score: 16071.93, pos: 1, rating: 4003, match_score_increment: -5 },
-      { id: 222, name: "Nôn Lá Squad", score: 14000, pos: 2, rating: 4003, match_score_increment: 4 },
+      { id: 87876, name: "-惡魔卡普拉-", score: 13390.56, pos: 3, rating: 4003, guildsiege_score_var: 13 },
+      { id: 111, name: "DAWN", score: 16071.93, pos: 1, rating: 4003 },
+      { id: 222, name: "Nôn Lá Squad", score: 14000, pos: 2, rating: 4003 },
     ],
     ...extra,
   });
@@ -4042,7 +4042,7 @@ check("siege: 只有賽季記錄（0 戰報）也能建立對局、名次與獎�
   assert.equal(summary.end, 1796400000);
   assert.equal(summary.myGuildId, 87876);
   assert.equal(summary.guilds.length, 3);
-  assert.equal(summary.guilds[0].increment, 13, "match_score_increment 要保留");
+  assert.equal(summary.guilds[0].increment, 13, "guildsiege_score_var 要保留成賽季獎牌");
 
   const matches = buildSiegeMatches([], "-惡魔卡普拉-", [summary]);
   assert.equal(matches.length, 1);
@@ -4080,6 +4080,100 @@ check("siege: 沒有存檔公會名稱時用上傳者的公會 id 判斷名次",
   assert.equal(matches[0].increment, 13);
 });
 
+/** 真實封包（2026-12-14）：對局內 match_score_increment 是 11，但賽季獎牌是 +8。 */
+function siegeRealFixture(extra = {}) {
+  return normalizeMatchSummary({
+    match_id: 2026120301000001,
+    siege_id: 2026120301,
+    season: 23,
+    my_guild_id: 87876,
+    my_guild_name: "-惡魔卡普拉-",
+    guilds: [
+      { id: 237459, name: "Ørphanage", score: 20000, pos: 1, rating: 4003, match_score_increment: 31 },
+      { id: 87876, name: "-惡魔卡普拉-", score: 17615, pos: 2, rating: 4003, match_score_increment: 11 },
+      { id: 229846, name: "[▸Exotic◂]", score: 12373, pos: 3, rating: 4003, match_score_increment: 1 },
+    ],
+    ...extra,
+  });
+}
+
+check("siege: match_score_increment 是對局內分數增量，不能當成賽季獎牌", () => {
+  const summary = siegeRealFixture();
+  const mine = summary.guilds.find((guild) => guild.id === 87876);
+  assert.equal(mine.increment, undefined, "match_score_increment 不該被讀成獎牌");
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [summary]);
+  assert.equal(matches[0].ourRank, 2);
+  assert.equal(matches[0].increment, null, "沒有 guildsiege_score_var 時獎牌留空，不顯示錯誤數字");
+});
+
+check("siege: 舊資料沒有 medal 標記的 increment 不再當成獎牌", () => {
+  const summary = normalizeMatchSummary({
+    match_id: 2026120202000004,
+    siege_id: 2026120202,
+    guilds: [
+      { id: 87876, name: "-惡魔卡普拉-", score: 20000, increment: 24 },
+      { id: 230392, name: "DAWN", score: 18529 },
+      { id: 217440, name: "Nôn Lá Squad", score: 16131 },
+    ],
+  });
+  assert.equal(summary.guilds[0].increment, undefined, "沒有 medal 標記就是舊的 match_score_increment");
+});
+
+check("siege: 賽季獎牌以 guildsiege_score_var 為準（+8 而不是 +11）", () => {
+  const summary = siegeRealFixture();
+  const mine = summary.guilds.find((guild) => guild.id === 87876);
+  mine.increment = 8; // 外掛從 GetGuildSiegeMatchLog 的 guildsiege_score_var 補上
+  mine.medal = 8;
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [summary]);
+  assert.equal(matches[0].ourRank, 2);
+  assert.equal(matches[0].increment, 8);
+  assert.equal(
+    matches[0].guilds.find((guild) => guild.id === 87876).increment,
+    8,
+    "獎牌要掛在我方公會上",
+  );
+});
+
+check("siege: 後來沒有獎牌的摘要不能把已有的賽季獎牌蓋掉", () => {
+  const withMedal = siegeRealFixture();
+  const mine = withMedal.guilds.find((guild) => guild.id === 87876);
+  mine.increment = 8;
+  mine.medal = 8;
+  const withoutMedal = siegeRealFixture();
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [withMedal, withoutMedal]);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].increment, 8, "覆蓋 guilds 時要保留舊的獎牌");
+});
+
+check("siege: 合併同一場的重複來源時，獎牌要從有獎牌的那邊補過來", () => {
+  const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
+  const guilds = [
+    { id: 87876, name: "-惡魔卡普拉-", score: 17615, pos: 2, rating: 4003 },
+    { id: 237459, name: "Ørphanage", score: 20000, pos: 1, rating: 4003 },
+    { id: 229846, name: "[▸Exotic◂]", score: 12373, pos: 3, rating: 4003 },
+  ];
+  // 先來的來源沒有 match_id、也沒有獎牌
+  const withoutId = normalizeMatchSummary({
+    siege_id: 2026120301,
+    start: at("2026-12-14T12:00:00"),
+    end: at("2026-12-15T11:00:00"),
+    my_guild_id: 87876,
+    guilds,
+  });
+  // 後來的來源有 match_id 與賽季獎牌
+  const withMedal = normalizeMatchSummary({
+    match_id: 2026120301000001,
+    siege_id: 2026120301,
+    start: at("2026-12-14T12:00:00"),
+    end: at("2026-12-15T11:00:00"),
+    my_guild_id: 87876,
+    guilds: guilds.map((guild) => (guild.id === 87876 ? { ...guild, medal: 8 } : { ...guild })),
+  });
+  const matches = buildSiegeMatches([], "-惡魔卡普拉-", [withoutId, withMedal]);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].increment, 8);
+});
+
 check("siege: 對局列表依結束時間排序，公會名稱比對忽略零寬字元", () => {
   const older = siegeSummaryFixture({ match_id: 2025113023000001, match_finish_time: 1796000000 });
   const newer = siegeSummaryFixture({ match_id: 2025120723000001, match_finish_time: 1797000000 });
@@ -4091,9 +4185,9 @@ check("siege: 對局列表依結束時間排序，公會名稱比對忽略零寬
 check("siege: 同一場對局的重複來源（其中一邊沒有 match_id）會合併成一場", () => {
   const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
   const guildRows = [
-    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, increment: 12 },
-    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003, increment: 20 },
-    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003, increment: -8 },
+    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, medal: 12 },
+    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003 },
+    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003 },
   ];
   const start = at("2026-12-14T12:00:00");
   const finish = at("2026-12-15T11:00:00");
@@ -4153,9 +4247,9 @@ check("siege: 同一場對局的重複來源（其中一邊沒有 match_id）會
 check("siege: 同樣三方公會但時間不重疊（隔一週再遇）不合併", () => {
   const at = (value) => Math.floor(Date.parse(`${value}+08:00`) / 1000);
   const guildRows = [
-    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, increment: 12 },
-    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003, increment: 20 },
-    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003, increment: -8 },
+    { id: 87876, name: "-惡魔卡普拉-", score: 12000, pos: 2, rating: 4003, medal: 12 },
+    { id: 3001, name: "- Exotic -", score: 15000, pos: 1, rating: 4003 },
+    { id: 3002, name: "Ørphanage", score: 9000, pos: 3, rating: 4003 },
   ];
   const first = normalizeMatchSummary({
     match_id: 2026120702000001,

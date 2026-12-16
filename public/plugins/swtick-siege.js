@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.1";
+const version = "1.5.2";
 
 module.exports = {
   pluginName,
@@ -61,6 +61,8 @@ module.exports = {
       /** 目前這場據點戰的三方公會與分數 */
       currentMatch: null,
       matchInfos: new Map(),
+      /** 賽季獎牌（key = `siege_id:guild_id`；只有自己公會的 guildsiege_score_var） */
+      medals: new Map(),
       /** 對局摘要最近上傳時間（避免每次封包都打一次 API；分數會變，所以用時間節流） */
       matchUploads: new Map(),
       seen: new Set(),
@@ -90,6 +92,10 @@ module.exports = {
       "GetGuildSiegeBattleLog",
       "GetGuildSiegeBattleLogByWizardId",
       "GetGuildSiegeBattleLogByDeckId",
+      // 賽季紀錄：真正的賽季獎牌（guildsiege_score_var）在這裡
+      "GetGuildSiegeMatchLog",
+      "getGuildSiegeMatchResult",
+      "GetGuildSiegeMatchResult",
     ];
 
     for (const command of commands) {
@@ -461,6 +467,10 @@ module.exports = {
       actual === "GetGuildSiegeBattleLogByWizardId" ||
       actual === "GetGuildSiegeBattleLogByDeckId"
     ) return this.ingestBattleLog(proxy, config, req, resp);
+    if (actual === "GetGuildSiegeMatchLog") return this.ingestMatchLog(proxy, config, resp);
+    if (actual === "getGuildSiegeMatchResult" || actual === "GetGuildSiegeMatchResult") {
+      return this.ingestMatchResult(proxy, config, resp);
+    }
   },
 
   ingestContext(resp) {
@@ -520,7 +530,6 @@ module.exports = {
         score: this.num(guild.match_score ?? guild.score),
         pos: this.num(guild.pos_id ?? guild.pos),
         rating: this.num(guild.rating_id ?? guild.rating),
-        increment: this.num(guild.match_score_increment ?? guild.increment),
       }))
       .filter((guild) => guild.id || guild.name);
     if (list.length < 2) return null;
@@ -537,7 +546,42 @@ module.exports = {
     if (this.ctx.season && this.ctx.season.number) info.season = this.ctx.season.number;
     if (this.num(start)) info.start = this.num(start);
     if (this.num(end)) info.end = this.num(end);
+    this.applyMedal(info);
     return info;
+  },
+
+  /**
+   * 補上賽季獎牌（賽季積分增減）。遊戲只在 getGuildSiegeMatchResult / GetGuildSiegeMatchLog
+   * 的 `guildsiege_score_var` 給「自己公會」的數字；`match_score_increment` 是對局內的分數增量，
+   * 不是獎牌。看到結算封包後存進 ctx.medals，之後建立 / 上傳對局時自動補上。
+   */
+  applyMedal(info) {
+    if (!info) return info;
+    const guildId = this.num(this.ctx.wizardGuild.get(this.ctx.viewerWizardId));
+    if (!info.siegeId || !guildId) return info;
+    const medal = this.ctx.medals.get(`${info.siegeId}:${guildId}`);
+    const mine = info.guilds.find((guild) => guild.id === guildId);
+    if (medal != null && mine) {
+      mine.increment = medal;
+      mine.medal = medal;
+    }
+    return info;
+  },
+
+  /** 賽季紀錄的時間字串是伺服器時間（UTC+9），換算成 Unix 秒。 */
+  parseServerTime(value) {
+    const raw = this.text(value);
+    const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(raw);
+    if (!match) return 0;
+    const utc = Date.UTC(
+      this.num(match[1]),
+      this.num(match[2]) - 1,
+      this.num(match[3]),
+      this.num(match[4]),
+      this.num(match[5]),
+      this.num(match[6]),
+    );
+    return Math.floor(utc / 1000) - 9 * 3600;
   },
 
   matchInfoFromGroup(group) {
@@ -886,6 +930,74 @@ module.exports = {
   },
 
   /**
+   * 賽季紀錄（GetGuildSiegeMatchLog）：每一筆已完成的對局都有三方公會、match_id，
+   * 以及「我方」的 guildsiege_score_var（真正的賽季獎牌增減）與 siege_score_prev / curr。
+   * 這是獎牌數字的正確來源，收到就立刻上傳（不吃摘要的 60 秒節流）。
+   */
+  ingestMatchLog(proxy, config, resp) {
+    const ctx = this.ctx;
+    const infos = [];
+    for (const entry of this.asArray(resp.guildsiege_match_log_list)) {
+      if (!entry || typeof entry !== "object") continue;
+      const matchId = this.num(entry.match_id);
+      const siegeId = this.num(entry.siege_id);
+      if (!matchId && !siegeId) continue;
+      const guildId = this.num(entry.guild_id);
+      const medal = entry.siege_score_var;
+      if (guildId && medal != null) ctx.medals.set(`${siegeId}:${guildId}`, this.num(medal));
+      if (guildId && ctx.viewerWizardId && !ctx.wizardGuild.get(ctx.viewerWizardId)) {
+        // 這份紀錄是「自己的」賽季紀錄，所以 entry.guild_id 就是自己的公會
+        ctx.wizardGuild.set(ctx.viewerWizardId, guildId);
+      }
+      for (const guild of this.asArray(entry.guild_info)) {
+        const id = this.num(guild.guild_id ?? guild.id);
+        if (id && guild.guild_name) ctx.guildNames.set(id, String(guild.guild_name));
+      }
+      const known = matchId ? ctx.matchInfos.get(matchId) : null;
+      const info = this.buildMatchInfo(
+        entry.guild_info,
+        matchId,
+        siegeId,
+        known?.start || this.parseServerTime(entry.match_start),
+        known?.end || this.parseServerTime(entry.match_finish),
+      );
+      if (!info) continue;
+      if (guildId) {
+        info.myGuildId = guildId;
+        const mine = info.guilds.find((guild) => guild.id === guildId);
+        if (mine) {
+          info.myGuildName = mine.name;
+          if (medal != null) {
+            mine.increment = this.num(medal);
+            mine.medal = this.num(medal);
+          }
+        }
+      }
+      if (matchId) ctx.matchInfos.set(matchId, info);
+      infos.push(info);
+    }
+    if (infos.length) this.uploadMatchInfos(proxy, config, infos, true);
+  },
+
+  /**
+   * 對局結算畫面（getGuildSiegeMatchResult）：剛打完一場，直接記下我方的賽季獎牌，
+   * 順便補上目前對局摘要（不必等下次打開賽季紀錄）。
+   */
+  ingestMatchResult(proxy, config, resp) {
+    const ctx = this.ctx;
+    const result = resp.guildsiege_match_result || resp;
+    const siegeId = this.num(result.siege_id);
+    const medal = result.guildsiege_score_var;
+    const guildId = this.num(ctx.wizardGuild.get(ctx.viewerWizardId));
+    if (!siegeId || !guildId || medal == null) return;
+    ctx.medals.set(`${siegeId}:${guildId}`, this.num(medal));
+    const info = [...ctx.matchInfos.values()].find((item) => item.siegeId === siegeId);
+    if (!info) return;
+    this.applyMedal(info);
+    this.uploadMatchInfos(proxy, config, [info], true);
+  },
+
+  /**
    * 從 GetGuildSiegeMatchupInfo / GetGuildSiegeMatchupInfoForFinished 的回應
    * 找出所有對局（三方公會、分數、獎牌、開始 / 結束時間）。
    * 不同客戶端會放在 match_info + guild_list，或 matchup_list / match_list 陣列，
@@ -979,16 +1091,6 @@ module.exports = {
    * 進行中的對局分數會變，同一場 60 秒內只送一次（失敗會允許重試）。
    */
   sendMatches(proxy, config, resp, verbose) {
-    const opts = this.cfg(config);
-    const site = this.text(opts.siteURL).replace(/\/+$/, "");
-    const token = this.text(opts.token);
-    if (!site || !token) return;
-
-    const ctx = this.ctx;
-    const myGuildId = this.num(ctx.wizardGuild.get(ctx.viewerWizardId));
-    const myGuildName = ctx.guildNames.get(myGuildId) || "";
-    const now = Math.floor(Date.now() / 1000);
-    const fresh = [];
     const infos = this.collectMatchInfos(resp);
 
     // 不同客戶端欄位可能再變；解析不到時留下欄位清單，方便回報後補規則
@@ -997,14 +1099,34 @@ module.exports = {
       this.log(proxy, "debug", `賽季記錄回應找不到三方公會（欄位：${keys || "—"}）`);
       return;
     }
+    this.uploadMatchInfos(proxy, config, infos);
+  },
+
+  /**
+   * 上傳對局摘要。`force` 用在賽季紀錄：獎牌只有結算封包才有，
+   * 不能因為同一場摘要剛送過就被 60 秒節流丟掉。
+   */
+  uploadMatchInfos(proxy, config, infos, force) {
+    const opts = this.cfg(config);
+    const site = this.text(opts.siteURL).replace(/\/+$/, "");
+    const token = this.text(opts.token);
+    if (!site || !token || !infos || infos.length === 0) return;
+
+    const ctx = this.ctx;
+    const fallbackGuildId = this.num(ctx.wizardGuild.get(ctx.viewerWizardId));
+    const fallbackGuildName = ctx.guildNames.get(fallbackGuildId) || "";
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = [];
 
     for (const info of infos) {
       const key = info.matchId
         ? `m:${info.matchId}`
         : `s:${info.siegeId}:${info.guilds.map((guild) => guild.id).sort().join("-")}`;
       const sentAt = this.num(ctx.matchUploads.get(key));
-      if (sentAt && now - sentAt < 60) continue;
+      if (!force && sentAt && now - sentAt < 60) continue;
       ctx.matchUploads.set(key, now);
+      const myGuildId = this.num(info.myGuildId) || fallbackGuildId;
+      const myGuildName = this.text(info.myGuildName) || fallbackGuildName || ctx.guildNames.get(myGuildId) || "";
       fresh.push({
         key,
         match: {
