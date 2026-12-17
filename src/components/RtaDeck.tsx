@@ -64,7 +64,24 @@ import {
   type RtaCore30Result,
   type RtaCore30StatKey,
 } from "../lib/rtaCore30";
+import {
+  RTA_WISH_STAT_KEYS,
+  RTA_WISH_STAT_LABEL,
+  planRtaWishes,
+  rtaWishHasRequirements,
+  rtaWishIsActive,
+  rtaWishMainSummary,
+  rtaWishSetSummary,
+  rtaWishStatusOf,
+  type RtaUnitWish,
+  type RtaWishMiss,
+  type RtaWishPlanResult,
+  type RtaWishStatus,
+  type RtaWishUnitResult,
+} from "../lib/rtaWish";
 import { scoreOf } from "../lib/optimizer";
+import { RtaDeckNewModal } from "./RtaDeckNewModal";
+import { RtaWishForm } from "./RtaWishForm";
 import { FocusEditor } from "./FocusEditor";
 import { TEAM_ROLE_LABELS, type TeamRole } from "../lib/teamOptimizer";
 import { baseStats, defaultBonus, effectiveSetCounts, setSummary, statsForRunes } from "../lib/stats";
@@ -89,6 +106,31 @@ const ROLE_OPTIONS: TeamRole[] = ["speed", "booster", "dps", "tank", "support", 
 const OBJECTIVE_LABEL: Record<string, string> = Object.fromEntries(
   RTA_DECK_OBJECTIVES.map((o) => [o.value, o.label]),
 );
+const WISH_STATUS_LABEL: Record<RtaWishStatus, string> = {
+  ok: "達成",
+  partial: "部分達成",
+  impossible: "做不到",
+};
+
+function wishMissText(miss: RtaWishMiss): string {
+  if (miss.type === "min") {
+    return `${RTA_WISH_STAT_LABEL[miss.key]}差 ${fmt(Math.max(0, miss.required - miss.actual))}（實際 ${fmt(miss.actual)} / 需要 ${fmt(miss.required)}）`;
+  }
+  if (miss.type === "sub") return `缺少必備副屬性：${RTA_WISH_STAT_LABEL[miss.key]}`;
+  return miss.detail;
+}
+
+function wishConditionTitle(wish: RtaUnitWish): string {
+  const subs = Object.entries(wish.subWeights)
+    .filter(([, value]) => (value ?? 0) > 0)
+    .map(([key, value]) => `${RTA_WISH_STAT_LABEL[key as keyof typeof RTA_WISH_STAT_LABEL]} ${value}`)
+    .join("、");
+  const mins = Object.entries(wish.min)
+    .filter(([, value]) => (value ?? 0) > 0)
+    .map(([key, value]) => `${RTA_WISH_STAT_LABEL[key as keyof typeof RTA_WISH_STAT_LABEL]} ${fmt(value as number)}`)
+    .join("、");
+  return `套裝：${rtaWishSetSummary(wish)}\n主屬性：${rtaWishMainSummary(wish)}\n副屬性權重：${subs || "未設定"}\n面板下限：${mins || "未設定"}`;
+}
 const MIN_LABEL: Record<StatKey, string> = {
   hp: "體力",
   atk: "攻擊",
@@ -505,6 +547,16 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
    * 避免輸入「2」的瞬間就跳到隊尾、輸入框跟著跑。
    */
   const [speedEdit, setSpeedEdit] = useState<{ unitId: number; key: number } | null>(null);
+
+  // ── 新增 RTA Deck / 配裝條件 / 計算 ──
+  const [newDeckOpen, setNewDeckOpen] = useState(false);
+  /** 點魔靈圖示後的視窗分頁：配裝條件 or 目前 RTA 配置 */
+  const [wishTab, setWishTab] = useState<"wish" | "current">("wish");
+  const [wishPlan, setWishPlan] = useState<RtaWishPlanResult | null>(null);
+  const [wishError, setWishError] = useState<string | null>(null);
+  const [wishRunning, setWishRunning] = useState(false);
+  /** 結果表點開的符文視窗（unit id） */
+  const [wishRuneUnitId, setWishRuneUnitId] = useState<number | null>(null);
 
   // ── 核心 30 隻快配（暴走／絕望 4 件＋意志 2 件）──
   /** HP／攻／防／暴傷可低於目前的比例（0 = 不可降） */
@@ -1090,6 +1142,16 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const detailSpeed = detail ? battleSpeedOfUnit(detail.unit, speedSource, deck.towerSpd) : null;
   const detailSpeedRank = detail ? poolRows.findIndex((r) => r.unit.id === detail.unit.id) + 1 : 0;
 
+  /** 每隻魔靈的配裝條件（舊版存檔可能沒有這個欄位，預設空物件） */
+  const wishes = deck.wishes ?? {};
+  /** 目前常用魔靈池中「啟用且有設定條件」的數量（給計算按鈕顯示） */
+  const configuredWishCount = poolRows.filter((row) => rtaWishIsActive(wishes[row.unit.id])).length;
+  const wishResultUnit: RtaWishUnitResult | null =
+    wishRuneUnitId != null ? wishPlan?.units.find((u) => u.unitId === wishRuneUnitId) ?? null : null;
+  const wishResultRunes: Rune[] = wishResultUnit
+    ? wishResultUnit.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r)
+    : [];
+
   /**
    * 配符組合表格：每一列 = 一組「所有魔靈同時配好、符文不重複」的組合。
    * 表格欄位依目前配裝格（速度順序）排列。
@@ -1314,6 +1376,89 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     setCore30Slots({});
     setCore30Error(null);
     notify("已復原快配前的 RTA Deck 設定與 RTA 配裝（本工具模擬）");
+  };
+
+  /** 點魔靈圖示：開啟「配裝條件 / 目前 RTA 配置」分頁視窗 */
+  const openUnitDetail = (unitId: number) => {
+    setDetailUnitId(unitId);
+    setWishTab("wish");
+  };
+
+  const saveWish = (unitId: number, cleaned: RtaUnitWish) => {
+    const unit = unitOf(unitId);
+    update((prev) => ({ ...prev, wishes: { ...(prev.wishes ?? {}), [unitId]: cleaned } }));
+    setWishPlan(null);
+    setWishError(null);
+    setDetailUnitId(null);
+    notify(`已儲存 ${unit ? unitLabel(unit) : "魔靈"} 的配裝條件；按卡片上的「計算」一起檢查所有已設定魔靈`);
+  };
+
+  const clearWish = (unitId: number) => {
+    update((prev) => {
+      const next = { ...(prev.wishes ?? {}) };
+      delete next[unitId];
+      return { ...prev, wishes: next };
+    });
+    setWishPlan(null);
+    setWishError(null);
+    notify("已清除這隻魔靈的配裝條件");
+  };
+
+  const createNewDeck = (unitIds: number[]) => {
+    const ids = unitIds.slice(0, RTA_POOL_MAX).filter((id) => unitMap.has(id));
+    if (ids.length === 0) return;
+    const prevWishes = deck.wishes ?? {};
+    const nextWishes: Record<number, RtaUnitWish> = {};
+    for (const id of ids) if (prevWishes[id]) nextWishes[id] = prevWishes[id];
+    setCombos([]);
+    setComboIndex(0);
+    setComboPage(0);
+    if (comboStorageKey) clearStoredCombos(comboStorageKey);
+    setDeck((prev) => ({
+      ...prev,
+      pool: ids,
+      slots: [],
+      speedOrder: [],
+      results: {},
+      speedAdjust: {},
+      panelSpdAdjust: {},
+      wishes: nextWishes,
+      leaderUnitId: prev.leaderUnitId && ids.includes(prev.leaderUnitId) ? prev.leaderUnitId : null,
+      updatedAt: Date.now(),
+    }));
+    setNewDeckOpen(false);
+    setWishPlan(null);
+    setWishError(null);
+    setCore30(null);
+    setCore30Slots({});
+    setCore30Error(null);
+    setCore30Backup(null);
+    notify(`已建立新的 RTA Deck：${ids.length} 隻魔靈`);
+  };
+
+  const runWishPlan = () => {
+    if (!account) return;
+    const activeIds = deck.pool.filter((id) => rtaWishIsActive(wishes[id]));
+    if (activeIds.length === 0) {
+      setWishError("還沒有任何已設定的配裝條件：請先點魔靈圖示，在「配裝條件」分頁設定並儲存。");
+      return;
+    }
+    setWishRunning(true);
+    setWishError(null);
+    // 先讓畫面顯示「計算中…」再執行同步求解
+    window.setTimeout(() => {
+      try {
+        const result = planRtaWishes(account, MONSTER_MAP, activeIds, wishes);
+        setWishPlan(result);
+        notify(
+          `已計算 ${result.configuredCount} 隻：達成 ${result.okCount}、部分 ${result.partialCount}、做不到 ${result.impossibleCount}`,
+        );
+      } catch (e) {
+        setWishError((e as Error)?.message || String(e));
+      } finally {
+        setWishRunning(false);
+      }
+    }, 30);
   };
 
   const core30Signed = (value: number) => {
@@ -1619,12 +1764,31 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             <div className="card-sub">
               最多選 {RTA_POOL_MAX} 隻常用魔靈，依戰鬥速度由快到慢排序（基礎＋符文附加＋速度建築＋速度隊長）。
               下方速度可直接修改；點魔靈面板可調整「面板附加速度」，修改後會立即重算戰鬥速度與排序，
-              手動修改後會多顯示反推的對應面板速度。點小圖示可看目前的 RTA 符文與神器配置，按右上角 ＋ 加入配裝格。
+              手動修改後會多顯示反推的對應面板速度。點魔靈圖示可設這隻的「配裝條件」（符文組合、2/4/6 主屬性、副屬性權重 1–3、面板下限），
+              儲存後按「計算」一起檢查所有已設定魔靈配不配得出來；按右上角 ＋ 可加入配裝格。
+              「新增 RTA Deck」可一次選最多 {RTA_POOL_MAX} 隻魔靈建立新的常用魔靈池。
               按「複數排除」可以一次點選多隻魔靈，把她們目前裝備的符文一次排除（配符時不會再用）。
               遊戲中的最愛移除後，可按「一鍵清除」同步移除已不在最愛的魔靈。
             </div>
           </div>
           <div className="row wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setNewDeckOpen(true)}
+              title="建立新的 RTA Deck：一次選擇最多 80 隻魔靈，建立後取代目前常用魔靈池與配裝格"
+            >
+              <Plus size={12} /> 新增 RTA Deck
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${configuredWishCount > 0 ? "btn-primary" : "btn-ghost"}`}
+              onClick={runWishPlan}
+              disabled={wishRunning}
+              title="計算所有已設定配裝條件的魔靈是否配得出來：先逐隻單獨測試，再同時分配不重複的符文"
+            >
+              <Sparkles size={12} /> {wishRunning ? "計算中…" : `計算（${configuredWishCount} 隻）`}
+            </button>
             {favorites.length > 0 && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={addFavoritePool} title="把 RTA 最愛加入常用魔靈池">
                 <Swords size={12} /> 加入 RTA 最愛
@@ -1701,6 +1865,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 const isLeader = activeLeaderUnitId === row.unit.id;
                 const noLead = deck.leaderOn && row.leaderPct === 0;
                 const picked = bulkPicked.has(row.unit.id);
+                const wish = wishes[row.unit.id];
+                const wishActive = rtaWishIsActive(wish);
+                const wishStatus = rtaWishStatusOf(wishPlan, row.unit.id);
+                const wishTitle =
+                  wishActive && wish
+                    ? `配裝條件：${rtaWishSetSummary(wish)}｜${rtaWishMainSummary(wish)}${wishStatus ? `｜計算結果：${WISH_STATUS_LABEL[wishStatus]}` : "｜尚未計算"}`
+                    : "尚未設定配裝條件（點魔靈圖示可設定）";
                 return (
                   <div
                     key={row.unit.id}
@@ -1711,19 +1882,19 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       // 點面板任意空白處都能開明細；按鈕 / 輸入框維持原本行為
                       const target = e.target as HTMLElement;
                       if (target.closest("button, input, select, textarea, a, label")) return;
-                      setDetailUnitId(row.unit.id);
+                      openUnitDetail(row.unit.id);
                     }}
                     title={
                       bulkExclude
                         ? `${unitLabel(row.unit)}：${picked ? "已選取，再點一次取消" : "點擊選取"}`
-                        : `${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 面板附加 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）；點擊可調整面板附加速度`
+                        : `${unitLabel(row.unit)} · 戰鬥速度 ${row.finalSpd}（基礎 ${row.baseSpd} + 面板附加 ${row.addSpd} + 建築 ${row.towerPct}% + 隊長 ${row.leaderPct}%）；點擊可設定配裝條件或調整面板附加速度`
                     }
                   >
                     <button
                       type="button"
                       className="rta-pool-open"
-                      onClick={() => (bulkExclude ? toggleBulkPick(row.unit.id) : setDetailUnitId(row.unit.id))}
-                      title={bulkExclude ? "選取 / 取消選取這隻魔靈" : "看目前的 RTA 符文與神器配置"}
+                      onClick={() => (bulkExclude ? toggleBulkPick(row.unit.id) : openUnitDetail(row.unit.id))}
+                      title={bulkExclude ? "選取 / 取消選取這隻魔靈" : wishTitle}
                     >
                       {bulkExclude && (
                         <span className={`rta-pool-check ${picked ? "on" : ""}`}>
@@ -1735,6 +1906,11 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                         {isLeader && <Crown size={9} className="gold" style={{ verticalAlign: -1, marginRight: 2 }} />}
                         {unitLabel(row.unit)}
                       </span>
+                      {wishActive && (
+                        <span className={`rta-pool-wish ${wishStatus ?? "set"}`} title={wishTitle}>
+                          {wishStatus === "ok" ? "✓" : wishStatus === "partial" ? "⚠" : wishStatus === "impossible" ? "✕" : "條件"}
+                        </span>
+                      )}
                     </button>
                     <div className="rta-pool-spd">
                       <span className="rta-pool-rank">{i + 1}</span>
@@ -1794,6 +1970,145 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {(wishError || wishPlan || configuredWishCount > 0) && (
+            <div className="rta-wish-results col" style={{ gap: 8, marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
+              {wishError && (
+                <div className="rta-deck-error">
+                  {wishError}
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setWishError(null)} style={{ marginLeft: 8 }}>
+                    關閉
+                  </button>
+                </div>
+              )}
+              {wishPlan ? (
+                <>
+                  <div className="row between wrap" style={{ gap: 8 }}>
+                    <div>
+                      <div className="card-title" style={{ fontSize: 13 }}>
+                        <Sparkles size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+                        配裝條件計算結果
+                      </div>
+                      <div className="tiny dim" style={{ lineHeight: 1.6 }}>
+                        先逐隻單獨測試，再同時分配不重複的符文；「部分達成」代表被其他魔靈搶走符文或條件太緊而差一點，
+                        「做不到」代表目前符文池找不到符合的組合（可放寬條件再算一次）。
+                      </div>
+                    </div>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      <span className="chip gold">設定 {wishPlan.configuredCount} 隻</span>
+                      <span className="chip green">✓ 達成 {wishPlan.okCount}</span>
+                      {wishPlan.partialCount > 0 && <span className="chip gold">⚠ 部分 {wishPlan.partialCount}</span>}
+                      {wishPlan.impossibleCount > 0 && <span className="chip red">✕ 做不到 {wishPlan.impossibleCount}</span>}
+                      <span className="chip muted">符文池 {wishPlan.poolSize} 顆</span>
+                      <span className="chip muted">耗時 {wishPlan.elapsedMs} ms</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          setWishPlan(null);
+                          setWishRuneUnitId(null);
+                        }}
+                        title="清除這次計算結果（不會刪除配裝條件）"
+                      >
+                        清除結果
+                      </button>
+                    </div>
+                  </div>
+                  {wishPlan.warnings.length > 0 && (
+                    <div className="tiny gold">
+                      {wishPlan.warnings.map((warning, i) => (
+                        <div key={i}>⚠ {warning}</div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="table-scroll">
+                    <table className="table rta-wish-table">
+                      <thead>
+                        <tr>
+                          <th>狀態</th>
+                          <th>魔靈</th>
+                          <th>條件（套裝／主屬性）</th>
+                          {RTA_WISH_STAT_KEYS.map((key) => (
+                            <th key={key} className="num">{RTA_WISH_STAT_LABEL[key]}</th>
+                          ))}
+                          <th>未達成／缺少</th>
+                          <th className="num">符文</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {wishPlan.units.map((unit) => {
+                          const wish = wishes[unit.unitId];
+                          const chipClass = unit.status === "ok" ? "green" : unit.status === "partial" ? "gold" : "red";
+                          const missText = unit.misses.map(wishMissText).join("；");
+                          return (
+                            <tr key={unit.unitId}>
+                              <td>
+                                <span className={`chip ${chipClass}`} title={unit.standaloneOk ? undefined : "單獨測試（不看其他魔靈）就已經做不到"}>
+                                  {WISH_STATUS_LABEL[unit.status]}
+                                </span>
+                                {!unit.standaloneOk && unit.status === "impossible" && (
+                                  <div className="tiny dim" style={{ marginTop: 2 }}>單獨也不行</div>
+                                )}
+                              </td>
+                              <td>
+                                <span className="row" style={{ gap: 5 }}>
+                                  <MonsterIcon id={unit.master} size={22} />
+                                  <b>{unit.name}</b>
+                                </span>
+                              </td>
+                              <td className="tiny" title={wish ? wishConditionTitle(wish) : undefined}>
+                                <div>{wish ? rtaWishSetSummary(wish) : "—"}</div>
+                                <div className="dim">{wish ? rtaWishMainSummary(wish) : ""}</div>
+                              </td>
+                              {RTA_WISH_STAT_KEYS.map((key) => {
+                                const value = unit.stats ? unit.stats[key] : null;
+                                const short = unit.misses.find((m): m is Extract<RtaWishMiss, { type: "min" }> => m.type === "min" && m.key === key);
+                                return (
+                                  <td
+                                    key={key}
+                                    className="num mono"
+                                    style={short ? { color: "var(--red)" } : undefined}
+                                    title={short ? `需要 ${fmt(short.required)}，實際 ${fmt(short.actual)}` : undefined}
+                                  >
+                                    {value == null ? "—" : fmt(value)}
+                                  </td>
+                                );
+                              })}
+                              <td className="tiny" style={{ whiteSpace: "normal", minWidth: 150, color: unit.misses.length > 0 ? "var(--gold)" : "var(--muted-2)" }}>
+                                {missText || (unit.status === "ok" ? "全部達成" : "—")}
+                              </td>
+                              <td className="num">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  disabled={unit.runeIds.length !== 6}
+                                  onClick={() => setWishRuneUnitId(unit.unitId)}
+                                  title={unit.standaloneOk ? "查看這隻配到的 6 顆符文" : "單獨測試的最佳努力配法（不列入聯合分配）"}
+                                >
+                                  {unit.standaloneOk ? "看符文" : "參考符文"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="tiny dim" style={{ lineHeight: 1.6 }}>
+                    「單獨也不行」的魔靈只會顯示自己單獨測試時最接近條件的配法（參考用），不會佔用其他魔靈的符文；
+                    其餘魔靈已同時分配且符文不重複。按「看符文」可看每顆符文的配置與分數。
+                  </div>
+                </>
+              ) : (
+                !wishError &&
+                configuredWishCount > 0 && (
+                  <div className="tiny dim">
+                    已設定 <b className="gold">{configuredWishCount}</b> 隻魔靈的配裝條件；按上方「計算」就會檢查全部條件是否配得出來。
+                  </div>
+                )
+              )}
             </div>
           )}
         </div>
@@ -2563,9 +2878,26 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         />
       )}
 
-      {/* ── 目前 RTA 配裝明細 ───────────────────── */}
+      {/* ── 點擊魔靈圖示：配裝條件 / 目前 RTA 配裝明細 ───────────────────── */}
       {detail && (
-        <Modal title={`${unitLabel(detail.unit)} · 目前 RTA 配裝`} onClose={() => setDetailUnitId(null)} width={860}>
+        <Modal title={`${unitLabel(detail.unit)} · 配裝條件／目前 RTA 配置`} onClose={() => setDetailUnitId(null)} width={900}>
+          <div className="tabs" style={{ width: "fit-content", marginBottom: 12 }}>
+            <button type="button" className={`tab ${wishTab === "wish" ? "active" : ""}`} onClick={() => setWishTab("wish")}>
+              配裝條件
+            </button>
+            <button type="button" className={`tab ${wishTab === "current" ? "active" : ""}`} onClick={() => setWishTab("current")}>
+              目前 RTA 配置
+            </button>
+          </div>
+          <div style={{ display: wishTab === "wish" ? undefined : "none" }}>
+            <RtaWishForm
+              key={detail.unit.id}
+              initialWish={wishes[detail.unit.id]}
+              onSave={(cleaned) => saveWish(detail.unit.id, cleaned)}
+              onClear={() => clearWish(detail.unit.id)}
+            />
+          </div>
+          <div style={{ display: wishTab === "current" ? undefined : "none" }}>
           <MonsterPanel
             monster={detail.monster}
             base={detail.view.base}
@@ -2710,6 +3042,83 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             目前配置來自存檔的 <span className="mono">world_arena_rune_equip_list</span> /{" "}
             <span className="mono">world_arena_artifact_equip_list</span>。配符組合按「套用這組」後，這裡會顯示本工具模擬的
             RTA 配裝（只存在本工具，不會改寫遊戲存檔）。按上面的「排除這組符文」可以讓之後的配符不再使用這些符文。
+          </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ── 新增 RTA Deck：多選魔靈 ───────────────── */}
+      {newDeckOpen && (
+        <RtaDeckNewModal
+          entries={allEntries}
+          favorites={favorites}
+          initial={deck.pool}
+          max={RTA_POOL_MAX}
+          onClose={() => setNewDeckOpen(false)}
+          onCreate={createNewDeck}
+        />
+      )}
+
+      {/* ── 配裝條件計算結果的符文配置 ───────────────── */}
+      {wishResultUnit && (
+        <Modal
+          title={`${wishResultUnit.name} · 條件配符結果`}
+          onClose={() => setWishRuneUnitId(null)}
+          width={860}
+        >
+          <div className="row wrap" style={{ gap: 6 }}>
+            <span className={`chip ${wishResultUnit.status === "ok" ? "green" : wishResultUnit.status === "partial" ? "gold" : "red"}`}>
+              {WISH_STATUS_LABEL[wishResultUnit.status]}
+            </span>
+            {wishResultUnit.misses.length > 0 && (
+              <span className="chip gold" title={wishResultUnit.misses.map(wishMissText).join("；")}>
+                ⚠ {wishResultUnit.misses.map(wishMissText).join("；")}
+              </span>
+            )}
+            {wishes[wishResultUnit.unitId] && (
+              <span className="chip muted">條件：{rtaWishSetSummary(wishes[wishResultUnit.unitId])} · {rtaWishMainSummary(wishes[wishResultUnit.unitId])}</span>
+            )}
+            {wishResultUnit.stats && (
+              <>
+                <span className="chip gold">速度 <b className="mono">{fmt(wishResultUnit.stats.spd)}</b></span>
+                <span className="chip muted">HP {fmt(wishResultUnit.stats.hp)}</span>
+                <span className="chip muted">ATK {fmt(wishResultUnit.stats.atk)}</span>
+                <span className="chip muted">DEF {fmt(wishResultUnit.stats.def)}</span>
+                <span className="chip muted">暴率 {fmt(wishResultUnit.stats.cr)}%</span>
+                <span className="chip muted">暴傷 {fmt(wishResultUnit.stats.cd)}%</span>
+                <span className="chip muted">命中 {fmt(wishResultUnit.stats.acc)}%</span>
+                <span className="chip muted">抵抗 {fmt(wishResultUnit.stats.res)}%</span>
+              </>
+            )}
+          </div>
+          <div className="row between" style={{ marginTop: 16, marginBottom: 8 }}>
+            <div className="card-title">符文</div>
+            <span className="tiny dim">{wishResultRunes.length} / 6 · 套裝 {wishResultRunes.length > 0 ? setSummary(setsOf(wishResultRunes)) : "—"}</span>
+          </div>
+          {wishResultRunes.length === 0 ? (
+            <div className="empty tiny">沒有符文</div>
+          ) : (
+            <RuneBoard
+              runes={wishResultRunes}
+              renderRune={(r: Rune) => (
+                <RuneCard
+                  rune={r}
+                  owner={ownerOfRune(r)}
+                  usage={usageOfRune(r)}
+                  locked={lockedSet.has(r.id)}
+                  excluded={excludedSet.has(r.id)}
+                  onToggleLock={() => toggleRuneFlag("locked", r.id)}
+                  onToggleExclude={() => toggleRuneFlag("excluded", r.id)}
+                >
+                  <span className="tiny dim">條件目標：{wishResultUnit.name}</span>
+                </RuneCard>
+              )}
+            />
+          )}
+          <div className="tiny dim" style={{ marginTop: 12, lineHeight: 1.6 }}>
+            {wishResultUnit.standaloneOk
+              ? "這是與其他魔靈同時分配（符文不重複）後，這隻配到的符文配置（本工具模擬，不會改寫遊戲存檔）。"
+              : "這隻在不考慮其他魔靈時單獨測試就已經做不到，這裡顯示最接近條件的配法供參考；它沒有佔用其他魔靈的符文。"}
           </div>
         </Modal>
       )}

@@ -9,6 +9,7 @@ import { normalizeFocus } from "./optimizer";
 import { roleSetup } from "./teamRoles";
 import type { TeamRole } from "./teamOptimizer";
 import type { FocusEntry, Stats } from "./types";
+import { cleanRtaUnitWish, type RtaUnitWish } from "./rtaWish";
 
 export const RTA_DECK_VERSION = 1;
 export const RTA_POOL_MAX = 80;
@@ -114,6 +115,8 @@ export interface RtaDeckState {
   objective: RtaDeckObjective;
   /** 最近一次的配符結果（依 slot id） */
   results: Record<string, RtaDeckResult>;
+  /** 每隻魔靈的配裝條件（unit id → 條件；「新增 RTA Deck」與「計算」使用） */
+  wishes: Record<number, RtaUnitWish>;
   updatedAt: number;
 }
 
@@ -163,6 +166,7 @@ export function createEmptyDeck(): RtaDeckState {
     gapMode: "at-least",
     objective: "eff",
     results: {},
+    wishes: {},
     updatedAt: Date.now(),
   };
 }
@@ -306,6 +310,16 @@ export function loadRtaDeck(storageKey: string): RtaDeckState {
         results[id] = v;
       }
     }
+    // 每隻魔靈的配裝條件（unit id → 條件）；壞資料忽略
+    const wishes: Record<number, RtaUnitWish> = {};
+    if (raw.wishes && typeof raw.wishes === "object") {
+      for (const [key, value] of Object.entries(raw.wishes)) {
+        const uid = Number(key);
+        if (!Number.isInteger(uid) || uid === 0) continue;
+        const wish = cleanRtaUnitWish(value);
+        if (wish) wishes[uid] = wish;
+      }
+    }
     // 常用魔靈池的手動戰鬥速度（unit id → 調整值）
     const speedAdjust: Record<number, number> = {};
     if (raw.speedAdjust && typeof raw.speedAdjust === "object") {
@@ -349,6 +363,7 @@ export function loadRtaDeck(storageKey: string): RtaDeckState {
         ? (raw.objective as RtaDeckObjective)
         : "eff",
       results,
+      wishes,
       updatedAt: Number(raw.updatedAt) || Date.now(),
     };
   } catch {
@@ -381,6 +396,8 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
   for (const id of remove) delete panelSpdAdjust[id];
   const results = { ...deck.results };
   for (const id of clearedSlotIds) delete results[id];
+  const wishes = { ...deck.wishes };
+  for (const id of remove) delete wishes[id];
   return {
     ...deck,
     pool: deck.pool.filter((id) => !remove.has(id)),
@@ -389,6 +406,7 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
     speedAdjust,
     panelSpdAdjust,
     results,
+    wishes,
     updatedAt: Date.now(),
   };
 }

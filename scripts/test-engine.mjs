@@ -68,6 +68,8 @@ const {
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
   core30FourSetOf, findRtaCore30Candidates, optimizeRtaCore30,
+  cleanRtaUnitWish, createEmptyRtaWish, rtaWishHasRequirements, rtaWishIsActive, rtaWishSetSummary,
+  planRtaWishes,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4579,6 +4581,131 @@ check("rtaCore30: 兩隻同時配符，維持速度順序並升級可用符文",
   const missing = optimizeRtaCore30(account, fx.monsters, { units: ["Slow", "NoSuch"] });
   assert.equal(missing.selectedCount, 1);
   assert.ok(missing.warnings.some((w) => w.includes("NoSuch")));
+});
+
+check("rtaWish: 預設條件、清理與套裝摘要", () => {
+  const empty = createEmptyRtaWish();
+  assert.equal(empty.enabled, true);
+  assert.equal(empty.mode, "4+2");
+  assert.equal(rtaWishHasRequirements(empty), false);
+  assert.equal(rtaWishIsActive(empty), false);
+
+  const cleaned = cleanRtaUnitWish({
+    enabled: false,
+    mode: "weird",
+    set4: 99,
+    set2: 25,
+    set2b: 15,
+    mains: { 2: [8, 8, 2], 4: [0], 6: [9, -1] },
+    subWeights: { spd: 9, cr: -2, hp: 2 },
+    min: { spd: -5, hp: 30000, atk: "x" },
+  });
+  assert.equal(cleaned.enabled, false);
+  assert.equal(cleaned.mode, "4+2");
+  assert.equal(cleaned.set4, 0, "無效的 4 件套要清成不限");
+  assert.equal(cleaned.set2, 0, "無形不是可選 2 件套");
+  assert.equal(cleaned.set2b, 15);
+  assert.deepEqual(cleaned.mains[2], [8, 2], "主屬性最多 2 個並去重");
+  assert.deepEqual(cleaned.mains[4], []);
+  assert.deepEqual(cleaned.mains[6], [9]);
+  assert.deepEqual(cleaned.subWeights, { spd: 3, hp: 2 }, "副屬性權重限制在 0–3");
+  assert.deepEqual(cleaned.min, { hp: 30000 });
+  assert.equal(cleanRtaUnitWish(null), null);
+
+  const w = { ...empty, set4: 13, set2: 15, enabled: true };
+  assert.equal(rtaWishHasRequirements(w), true);
+  assert.equal(rtaWishIsActive(w), true);
+  assert.equal(rtaWishIsActive({ ...w, enabled: false }), false);
+  assert.equal(rtaWishSetSummary(w), "暴走×4＋意志×2");
+  assert.equal(rtaWishSetSummary({ ...empty, mode: "2+2+2", set2: 15, set2b: 15, set2c: 15 }), "意志×6");
+});
+
+function wishMonster(id, name, spd = 100) {
+  return { id, name, el: 1, nat: 5, awk: 1, icon: "", hp: 10000, atk: 1000, def: 1000, spd, cr: 15, cd: 50, res: 15, acc: 0 };
+}
+
+function wishRuneSet(startId, set, subsBySlot = {}) {
+  const mains = { 1: [3, 160], 2: [8, 42], 3: [5, 160], 4: [9, 58], 5: [1, 2448], 6: [2, 63] };
+  const out = [];
+  let id = startId;
+  for (const slot of [1, 2, 3, 4, 5, 6]) {
+    out.push(core30Rune(id++, slot, set, mains[slot], subsBySlot[slot] ?? []));
+  }
+  return out;
+}
+
+check("rtaWish: 同時配符可達成條件、必備副屬性與三意志", () => {
+  const monster = wishMonster(1, "WishA");
+  const runes = [
+    ...wishRuneSet(1, 13, { 1: [[8, 5]] }), // 暴走×6（位置 1 帶速度副屬性）
+    ...wishRuneSet(101, 15, { 1: [[8, 5]] }), // 意志×6
+  ];
+  const account = {
+    runes,
+    artifacts: [],
+    units: [{ id: 9001, master: 1, stars: 6, level: 40, runes: [], artifacts: [], locked: false }],
+    rta: { loadouts: {}, favorites: [9001] },
+  };
+  const monsters = new Map([[1, monster]]);
+  const wish = {
+    ...createEmptyRtaWish(),
+    set4: 13,
+    set2: 15,
+    mains: { 2: [8], 4: [9], 6: [2] },
+    subWeights: { spd: 3, hp: 2 },
+    min: { spd: 147, hp: 15000 },
+  };
+  const result = planRtaWishes(account, monsters, [9001], { 9001: wish });
+  assert.equal(result.configuredCount, 1);
+  assert.equal(result.allOk, true);
+  assert.equal(result.units[0].status, "ok");
+  assert.equal(result.units[0].standaloneOk, true);
+  assert.equal(result.units[0].runeIds.length, 6);
+  assert.ok(result.units[0].stats.spd >= 147, "速度下限要達成");
+  assert.ok(result.units[0].stats.hp >= 15000, "體力下限要達成");
+  const chosen = result.units[0].runeIds.map((id) => runes.find((r) => r.id === id));
+  assert.ok(chosen.every((r) => r && r.slot >= 1), "六個位置的符文都存在");
+  const sets = chosen.map((r) => r.set).sort((a, b) => a - b).join(",");
+  assert.equal(sets, "13,13,13,13,15,15", "4 件暴走 + 2 件意志");
+  assert.ok(chosen.some((r) => (r.subs ?? []).some((s) => s.t === 8)) || chosen.some((r) => r.prefix?.t === 8), "必備副屬性：至少一顆有速度副屬性");
+  const used = new Set(result.units[0].runeIds);
+  assert.equal(used.size, 6, "符文不可重複");
+
+  // 三意志（2+2+2 三組都選意志）
+  const triple = planRtaWishes(account, monsters, [9001], {
+    9001: { ...createEmptyRtaWish(), mode: "2+2+2", set2: 15, set2b: 15, set2c: 15, min: { spd: 142 } },
+  });
+  assert.equal(triple.allOk, true);
+  const tripleSets = triple.units[0].runeIds.map((id) => runes.find((r) => r.id === id).set);
+  assert.ok(tripleSets.every((set) => set === 15), "三意志要選到 6 顆意志符文");
+});
+
+check("rtaWish: 做不到時回報缺少的面板下限與必備副屬性", () => {
+  const monster = wishMonster(2, "WishB");
+  const runes = [...wishRuneSet(201, 13), ...wishRuneSet(221, 15)];
+  const account = {
+    runes,
+    artifacts: [],
+    units: [{ id: 9002, master: 2, stars: 6, level: 40, runes: [], artifacts: [], locked: false }],
+    rta: { loadouts: {}, favorites: [9002] },
+  };
+  const monsters = new Map([[2, monster]]);
+
+  const tooFast = planRtaWishes(account, monsters, [9002], {
+    9002: { ...createEmptyRtaWish(), set4: 13, set2: 15, min: { spd: 500 } },
+  });
+  assert.equal(tooFast.units[0].status, "impossible");
+  assert.equal(tooFast.units[0].standaloneOk, false);
+  const minMiss = tooFast.units[0].misses.find((m) => m.type === "min" && m.key === "spd");
+  assert.ok(minMiss, "要回報速度下限不足");
+  assert.equal(minMiss.required, 500);
+  assert.ok(minMiss.actual < 500);
+
+  const missingSub = planRtaWishes(account, monsters, [9002], {
+    9002: { ...createEmptyRtaWish(), set4: 13, set2: 15, subWeights: { cr: 3 } },
+  });
+  assert.equal(missingSub.units[0].status, "impossible", "沒有暴率副屬性時，必備副屬性要判定做不到");
+  assert.ok(missingSub.units[0].misses.some((m) => m.type === "sub" && m.key === "cr"));
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);
