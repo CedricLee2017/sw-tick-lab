@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Swords,
   Timer,
   Trash2,
@@ -55,6 +56,15 @@ import {
   type RtaComboPlan,
   type RtaComboRequest,
 } from "../lib/rtaCombo";
+import {
+  RTA_CORE30_MAIN_LABEL,
+  RTA_CORE30_SET_LABEL,
+  RTA_CORE30_STAT_LABEL,
+  optimizeRtaCore30,
+  type RtaCore30Result,
+  type RtaCore30StatKey,
+} from "../lib/rtaCore30";
+import { scoreOf } from "../lib/optimizer";
 import { FocusEditor } from "./FocusEditor";
 import { TEAM_ROLE_LABELS, type TeamRole } from "../lib/teamOptimizer";
 import { baseStats, defaultBonus, effectiveSetCounts, setSummary, statsForRunes } from "../lib/stats";
@@ -495,6 +505,35 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
    * 避免輸入「2」的瞬間就跳到隊尾、輸入框跟著跑。
    */
   const [speedEdit, setSpeedEdit] = useState<{ unitId: number; key: number } | null>(null);
+
+  // ── 核心 30 隻快配（暴走／絕望 4 件＋意志 2 件）──
+  /** HP／攻／防／暴傷可低於目前的比例（0 = 不可降） */
+  const [core30Tol, setCore30Tol] = useState(0);
+  const [core30, setCore30] = useState<RtaCore30Result | null>(null);
+  /** unit id → 配裝格 id（點表格列可開該格的新符文配置） */
+  const [core30Slots, setCore30Slots] = useState<Record<number, string>>({});
+  const [core30Error, setCore30Error] = useState<string | null>(null);
+  const [core30Running, setCore30Running] = useState(false);
+  /** 快配前的 RTA Deck 設定與被改到的 RTA 配裝（可復原） */
+  const [core30Backup, setCore30Backup] = useState<RtaDeckState | null>(null);
+  const [core30LoadoutBackup, setCore30LoadoutBackup] = useState<{ unitId: number; runeIds: number[] }[]>([]);
+  const CORE30_STAT_ORDER: RtaCore30StatKey[] = ["spd", "hp", "atk", "def", "cr", "cd", "acc", "res"];
+  const core30Totals = useMemo(() => {
+    if (!core30) return null;
+    return CORE30_STAT_ORDER.map((key) => ({
+      key,
+      label: RTA_CORE30_STAT_LABEL[key],
+      delta: core30.units.reduce((sum, unit) => sum + (unit.stats[key] - unit.before[key]), 0),
+    }));
+  }, [core30]);
+  // 換存檔時清掉上一個帳號的快配摘要（配裝格本身由 storageKey 的 effect 重新載入）
+  useEffect(() => {
+    setCore30(null);
+    setCore30Slots({});
+    setCore30Error(null);
+    setCore30Backup(null);
+    setCore30LoadoutBackup([]);
+  }, [storageKey]);
 
   /** 可以當速度隊長的魔靈：常用魔靈池＋配裝格（有隊長技資料的） */
   const leaderOptions = (() => {
@@ -1176,9 +1215,288 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     notify(`已依戰鬥速度套用 ${ids.length} 隻的速度順序`);
   };
 
+  /**
+   * 核心 30 隻快配：自動挑出「暴走／絕望 4 件＋意志 2 件」的魔靈，
+   * 以目前配裝為模板同時配符，並把結果套用到下方配裝格與 RTA 模擬配裝。
+   */
+  const runCore30 = () => {
+    if (!account) return;
+    setCore30Running(true);
+    setCore30Error(null);
+    try {
+      const result = optimizeRtaCore30(account, MONSTER_MAP, { tolerance: core30Tol });
+      const prevLoadouts = result.units.map((item) => ({
+        unitId: item.unitId,
+        runeIds: [...(account.rta?.loadouts?.[item.unitId]?.runes ?? [])],
+      }));
+      const newSlots: RtaDeckSlot[] = [];
+      const results: Record<string, RtaDeckResult> = {};
+      const slotByUnit: Record<number, string> = {};
+      for (const item of result.units) {
+        const unit = unitOf(item.unitId);
+        const monster = monsterOfUnit(unit);
+        if (!unit || !monster) continue;
+        const dps = item.before.cr >= 70 || item.before.cd >= 100;
+        const role: TeamRole = dps ? "dps" : item.before.acc >= 60 ? "support" : item.before.def >= 1500 ? "tank" : "support";
+        const slot = createDeckSlot(unit.id, role);
+        slot.set4 = item.fourSet;
+        slot.set2 = 15;
+        slot.set2b = 0;
+        slot.set2c = 0;
+        slot.mains = { 2: [item.mains[2]], 4: [item.mains[4]], 6: [item.mains[6]] };
+        slot.min = {};
+        slot.focus = [];
+        slot.priority = 0;
+        slot.gap = 0;
+        slot.inOrder = true;
+        const runes = item.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r);
+        const artifacts = (account.rta?.loadouts?.[unit.id]?.artifacts ?? [])
+          .map((id) => artifactMap.get(id))
+          .filter((a): a is Artifact => !!a);
+        const stats = statsForRunes(baseStats(monster, unit.stars, unit.level), runes, rtaPanelBonus, true, false, artifacts);
+        const eff = runes.length > 0 ? runes.reduce((sum, r) => sum + r.eff, 0) / runes.length : 0;
+        results[slot.id] = {
+          slotId: slot.id,
+          runeIds: [...item.runeIds],
+          stats,
+          ehp: stats.ehp,
+          score: scoreOf(stats),
+          eff,
+          focusFit: 0,
+          objective: "eff",
+          notes: [],
+        };
+        newSlots.push(slot);
+        slotByUnit[unit.id] = slot.id;
+      }
+      if (newSlots.length === 0) throw new Error("找不到可配符的核心魔靈");
+      // 記成 RTA 模擬配裝（與「套用這組」相同，只影響本工具，不會改寫遊戲存檔）
+      for (const item of result.units) equipRtaLoadoutAction(item.unitId, item.runeIds);
+      const coreIds = new Set(result.units.map((item) => item.unitId));
+      const pool = [...result.units.map((item) => item.unitId), ...deck.pool.filter((id) => !coreIds.has(id))].slice(0, RTA_POOL_MAX);
+      setCore30Backup((prev) => prev ?? deck);
+      setCore30LoadoutBackup((prev) => (prev.length > 0 ? prev : prevLoadouts));
+      setCombos([]);
+      setComboIndex(0);
+      setComboPage(0);
+      if (comboStorageKey) clearStoredCombos(comboStorageKey);
+      setDeck((prev) => ({
+        ...prev,
+        pool,
+        slots: newSlots,
+        speedOrder: newSlots.map((slot) => slot.id),
+        results,
+        speedAdjust: {},
+        panelSpdAdjust: {},
+        gapMode: "at-least",
+        updatedAt: Date.now(),
+      }));
+      setCore30(result);
+      setCore30Slots(slotByUnit);
+      setSpeedSource("planned");
+      notify(
+        `核心 ${result.selectedCount} 隻已配好：換 ${result.runesChanged} 顆（${result.unitsChanged} 隻），加權分數 +${result.qualityGain.toFixed(1)}`,
+      );
+    } catch (e) {
+      setCore30Error((e as Error)?.message || String(e));
+    } finally {
+      setCore30Running(false);
+    }
+  };
+
+  const restoreCore30Backup = () => {
+    if (!core30Backup) return;
+    for (const item of core30LoadoutBackup) equipRtaLoadoutAction(item.unitId, item.runeIds);
+    setDeck(core30Backup);
+    setCore30Backup(null);
+    setCore30LoadoutBackup([]);
+    setCore30(null);
+    setCore30Slots({});
+    setCore30Error(null);
+    notify("已復原快配前的 RTA Deck 設定與 RTA 配裝（本工具模擬）");
+  };
+
+  const core30Signed = (value: number) => {
+    const rounded = Math.round(value * 10) / 10;
+    const text = Math.abs(rounded) >= 1000 ? fmt(rounded) : rounded.toLocaleString("zh-TW", { maximumFractionDigits: 1 });
+    return `${rounded > 0 ? "+" : ""}${text}`;
+  };
+
   return (
     <div className="col rta-deck" style={{ gap: 14 }}>
       {deckTabs}
+      {/* ── 核心 30 隻快配（暴走／絕望 4 件＋意志 2 件）── */}
+      <div className="card rta-core30-card">
+        <div className="card-head">
+          <div style={{ minWidth: 0 }}>
+            <div className="card-title">
+              <Sparkles size={14} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+              核心 30 隻快配（暴走／絕望 4 件＋意志 2 件）
+            </div>
+            <div className="card-sub">
+              自動從 RTA 最愛挑出目前配裝剛好是「暴走／絕望 4 件＋意志 2 件」的魔靈（最多 30 隻），只用暴走、絕望、意志符文同時配符。
+              套裝、哪個位置是意志、2/4/6 主屬性與目前的速度順序都沿用目前配裝，不改變角色定位；速度、暴率、命中、抵抗不可低於目前。
+            </div>
+          </div>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <span className="row tiny" style={{ gap: 4 }}>
+              <span className="dim">HP／攻／防／暴傷最多降</span>
+              <select
+                className="select"
+                style={{ width: 92 }}
+                value={core30Tol}
+                onChange={(e) => setCore30Tol(Number(e.target.value))}
+                title="體力／攻擊／防禦／暴擊傷害可低於目前的最大比例；速度／暴率／命中／抵抗仍不可低於目前"
+              >
+                <option value={0}>不可降</option>
+                <option value={0.01}>1%</option>
+                <option value={0.02}>2%</option>
+                <option value={0.03}>3%</option>
+                <option value={0.05}>5%</option>
+              </select>
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={runCore30}
+              disabled={core30Running}
+              title="自動挑出核心 30 隻並同時配符，結果會套用到下方配裝格與 RTA 模擬配裝"
+            >
+              <Sparkles size={13} /> {core30Running ? "配符中…" : "核心 30 隻快配"}
+            </button>
+            {core30Backup && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={restoreCore30Backup} title="復原按快配前的 RTA Deck 設定與 RTA 模擬配裝">
+                <RotateCcw size={11} /> 復原快配前設定
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="card-pad col" style={{ gap: 8, borderTop: "1px solid var(--line-soft)" }}>
+          {core30Error && (
+            <div className="rta-deck-error">
+              {core30Error}
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setCore30Error(null)} style={{ marginLeft: 8 }}>
+                關閉
+              </button>
+            </div>
+          )}
+          {!core30 ? (
+            <div className="tiny dim" style={{ lineHeight: 1.7 }}>
+              按「核心 30 隻快配」會直接產生 30 隻配裝並套用到下方配裝格與 RTA 配裝（只影響本工具模擬，不會改寫遊戲存檔）。
+              預設所有面板都不低於目前；若想讓程式用一點體力／攻擊／防禦／暴傷換更多速度，可改上方「最多降」比例再按一次。
+            </div>
+          ) : (
+            <>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <span className="chip gold">核心 {core30.selectedCount} 隻</span>
+                <span className="chip muted">符文池 {core30.poolSize} 顆</span>
+                <span className="chip muted">換 {core30.runesChanged} 顆（{core30.unitsChanged} 隻）</span>
+                <span className="chip green">加權分數 +{core30.qualityGain.toFixed(1)}</span>
+                <span className="chip muted">允許下降 {Math.round(core30.tolerance * 100)}%</span>
+                <span className="chip muted">耗時 {core30.elapsedMs} ms</span>
+              </div>
+              {core30Totals && (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <span className="tiny dim">{core30.selectedCount} 隻總面板變化：</span>
+                  {core30Totals.map((item) => (
+                    <span key={item.key} className={`chip ${item.delta > 0 ? "green" : item.delta < 0 ? "red" : "muted"}`}>
+                      {item.label} {core30Signed(item.delta)}
+                      {["cr", "cd", "acc", "res"].includes(item.key) ? "%" : ""}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {core30.warnings.length > 0 && (
+                <div className="tiny gold">
+                  {core30.warnings.map((warning, i) => (
+                    <div key={i}>⚠ {warning}</div>
+                  ))}
+                </div>
+              )}
+              <div className="table-scroll">
+                <table className="table rta-core30-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>魔靈</th>
+                      <th>套裝</th>
+                      <th>主屬性（2 / 4 / 6）</th>
+                      <th className="num">速度</th>
+                      <th className="num">體力</th>
+                      <th className="num">攻擊</th>
+                      <th className="num">防禦</th>
+                      <th className="num">暴率</th>
+                      <th className="num">暴傷</th>
+                      <th className="num">命中</th>
+                      <th className="num">抵抗</th>
+                      <th className="num">換符文</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {core30.units.map((unit) => {
+                      const slotId = core30Slots[unit.unitId];
+                      return (
+                        <tr
+                          key={unit.unitId}
+                          className={slotId ? "rta-core30-row" : undefined}
+                          onClick={() => {
+                            if (slotId) setResultSlotId(slotId);
+                          }}
+                          title={slotId ? "點擊查看這隻的新符文配置" : undefined}
+                        >
+                          <td className="num mono">{unit.speedRank}</td>
+                          <td>
+                            <span className="row" style={{ gap: 5 }}>
+                              <MonsterIcon id={unit.master} size={20} />
+                              <b>{unit.name}</b>
+                            </span>
+                          </td>
+                          <td className="tiny">
+                            {RTA_CORE30_SET_LABEL[unit.fourSet]}4＋意志2
+                          </td>
+                          <td className="tiny dim">
+                            {[2, 4, 6].map((n) => RTA_CORE30_MAIN_LABEL[unit.mains[n as 2 | 4 | 6]] ?? unit.mains[n as 2 | 4 | 6]).join(" / ")}
+                          </td>
+                          {CORE30_STAT_ORDER.map((key) => {
+                            const before = unit.before[key];
+                            const after = unit.stats[key];
+                            const delta = after - before;
+                            const pct = key === "cr" || key === "cd" || key === "acc" || key === "res";
+                            return (
+                              <td key={key} className="num mono" title={`目前 ${fmt(before)}${pct ? "%" : ""} → 新 ${fmt(after)}${pct ? "%" : ""}`}>
+                                {fmt(after)}
+                                {pct ? "%" : ""}
+                                {delta !== 0 && (
+                                  <span className="tiny" style={{ marginLeft: 3, color: delta > 0 ? "var(--green)" : "var(--red)" }}>
+                                    {core30Signed(delta)}
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          })}
+                          <td className="num">
+                            {unit.changedSlots.length > 0 ? (
+                              <span className="gold" title={`換 ${unit.changedSlots.map((s) => `${s}號`).join("、")}`}>
+                                <b>{unit.changedSlots.length}</b> 顆
+                              </span>
+                            ) : (
+                              <span className="dim tiny">沿用</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="tiny dim" style={{ lineHeight: 1.6 }}>
+                點任一列可開啟該魔靈的新符文配置；已套用到下方 {core30.selectedCount} 個配裝格與 RTA 模擬配裝。
+                面板欄位顯示新數值與和目前的差（綠色提升、紅色下降）。速度順序已依目前由快到慢排好，最右欄可看換了幾顆符文。
+              </div>
+            </>
+          )}
+        </div>
+      </div>
       {/* ── 常用魔靈池 ───────────────────────────── */}
       <div className="card">
         <div className="card-head">
