@@ -283,13 +283,11 @@ function cleanSlot(raw: unknown, usedIds: Set<number>): RtaDeckSlot | null {
   };
 }
 
-/** 讀取本機資料；壞資料會被忽略，避免整頁壞掉 */
-export function loadRtaDeck(storageKey: string): RtaDeckState {
-  if (typeof localStorage === "undefined") return createEmptyDeck();
+/** 把本機儲存讀到的原始物件整理成合法的 RtaDeckState；壞資料會被忽略，避免整頁壞掉 */
+export function normalizeRtaDeckState(rawInput: unknown): RtaDeckState {
+  if (!rawInput || typeof rawInput !== "object") return createEmptyDeck();
+  const raw = rawInput as Partial<RtaDeckState>;
   try {
-    const text = localStorage.getItem(storageKey);
-    if (!text) return createEmptyDeck();
-    const raw = JSON.parse(text) as Partial<RtaDeckState>;
     const pool = [...new Set((Array.isArray(raw.pool) ? raw.pool : []).map((v) => Number(v)).filter((v) => Number.isInteger(v) && v !== 0))].slice(0, RTA_POOL_MAX);
     const seen = new Set<number>();
     const slots = (Array.isArray(raw.slots) ? raw.slots : [])
@@ -366,6 +364,18 @@ export function loadRtaDeck(storageKey: string): RtaDeckState {
       wishes,
       updatedAt: Number(raw.updatedAt) || Date.now(),
     };
+  } catch {
+    return createEmptyDeck();
+  }
+}
+
+/** 讀取舊版單一 RTA Deck 的本機資料 */
+export function loadRtaDeck(storageKey: string): RtaDeckState {
+  if (typeof localStorage === "undefined") return createEmptyDeck();
+  try {
+    const text = localStorage.getItem(storageKey);
+    if (!text) return createEmptyDeck();
+    return normalizeRtaDeckState(JSON.parse(text));
   } catch {
     return createEmptyDeck();
   }

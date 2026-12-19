@@ -21,6 +21,7 @@ export function RtaDeckNewModal({
   favorites,
   initial,
   max,
+  defaultName,
   onClose,
   onCreate,
 }: {
@@ -28,12 +29,14 @@ export function RtaDeckNewModal({
   favorites: number[];
   initial: number[];
   max: number;
+  defaultName: string;
   onClose: () => void;
-  onCreate: (unitIds: number[]) => void;
+  onCreate: (unitIds: number[], name: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [el, setEl] = useState(0);
   const [favOnly, setFavOnly] = useState(false);
+  const [name, setName] = useState(defaultName);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initial));
   const [notice, setNotice] = useState<string | null>(null);
   const favSet = useMemo(() => new Set(favorites), [favorites]);
@@ -91,6 +94,16 @@ export function RtaDeckNewModal({
 
   return (
     <Modal title="新增 RTA Deck" width={980} onClose={onClose}>
+      <label className="rta-new-name-field">
+        <span>Deck 名稱（建立後也可在卡片上方改名）</span>
+        <input
+          className="input"
+          value={name}
+          maxLength={40}
+          placeholder="例如：RTA 30 隻核心"
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
       <div className="mp-toolbar">
         <input
           autoFocus
@@ -181,7 +194,7 @@ export function RtaDeckNewModal({
 
       <div className="row between wrap" style={{ marginTop: 12, gap: 10 }}>
         <span className="tiny dim">
-          建立後會取代目前的常用魔靈池與配裝格（最多 {max} 隻）；已有配裝條件只保留仍在這次名單中的魔靈。
+          建立後會新增一個 RTA Deck（不影響原本的 Deck），可在常用魔靈池卡片上方切換與改名（最多 {max} 隻）；新 Deck 的配裝條件從空白開始。
         </span>
         <div className="row wrap" style={{ gap: 8 }}>
           <button type="button" className="btn btn-ghost" onClick={() => { setSelected(new Set()); setNotice(null); }}>
@@ -194,7 +207,7 @@ export function RtaDeckNewModal({
             type="button"
             className="btn btn-primary"
             disabled={selected.size === 0}
-            onClick={() => onCreate(orderedSelected)}
+            onClick={() => onCreate(orderedSelected, name)}
           >
             <Check size={13} /> 建立 RTA Deck（{selected.size} 隻）
           </button>

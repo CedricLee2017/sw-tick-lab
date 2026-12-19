@@ -2318,6 +2318,28 @@ p { margin: 0; }
 }
 .rta-new-card-on.mp-card { position: relative; }
 
+/* 多個 RTA Deck：卡片上方的切換／改名列 */
+.rta-deck-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.rta-deck-bar .select,
+.rta-deck-bar .input { padding: 5px 8px; font-size: 11.5px; }
+.rta-new-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.rta-new-name-field > span {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.rta-new-name-field .input { width: 100%; }
+
 .rta-deck-slot {
   border: 1px solid var(--line-soft);
   border-radius: 10px;

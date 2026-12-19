@@ -70,6 +70,8 @@ const {
   core30FourSetOf, findRtaCore30Candidates, optimizeRtaCore30,
   cleanRtaUnitWish, createEmptyRtaWish, rtaWishHasRequirements, rtaWishIsActive, rtaWishSetSummary,
   planRtaWishes,
+  loadRtaDeckLibrary, saveRtaDeckLibrary, sanitizeRtaDeckName, newRtaDeckId, activeRtaDeckEntry,
+  RTA_DECK_LIBRARY_SUFFIX,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4706,6 +4708,70 @@ check("rtaWish: 做不到時回報缺少的面板下限與必備副屬性", () =
   });
   assert.equal(missingSub.units[0].status, "impossible", "沒有暴率副屬性時，必備副屬性要判定做不到");
   assert.ok(missingSub.units[0].misses.some((m) => m.type === "sub" && m.key === "cr"));
+});
+
+check("rtaDecks: 多個 RTA Deck 儲存、切換與舊版遷移", () => {
+  const store = new Map();
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+    clear: () => store.clear(),
+    key: (index) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  try {
+    // 舊版只有單一 RTA Deck 的資料 → 自動變成第一個 Deck
+    const legacy = {
+      ...engine.createEmptyDeck(),
+      pool: [111, 222],
+      wishes: { 111: { ...createEmptyRtaWish(), set4: 13, set2: 15 } },
+    };
+    engine.saveRtaDeck("deckkey", legacy);
+    assert.equal(globalThis.localStorage.getItem(`deckkey${RTA_DECK_LIBRARY_SUFFIX}`), null);
+    const lib = loadRtaDeckLibrary("deckkey");
+    assert.equal(lib.decks.length, 1);
+    assert.equal(lib.decks[0].name, "我的 RTA Deck");
+    assert.deepEqual(lib.decks[0].deck.pool, [111, 222]);
+    assert.equal(lib.decks[0].deck.wishes[111].set4, 13);
+    assert.equal(lib.activeId, lib.decks[0].id);
+    assert.ok(globalThis.localStorage.getItem(`deckkey${RTA_DECK_LIBRARY_SUFFIX}`), "遷移後會寫入新的 Deck 清單");
+
+    // 新增第二個 Deck、改名、切換後再讀取
+    const id2 = newRtaDeckId();
+    const lib2 = {
+      ...lib,
+      activeId: id2,
+      decks: [
+        ...lib.decks,
+        {
+          id: id2,
+          name: sanitizeRtaDeckName("  我的暴走隊  "),
+          deck: { ...engine.createEmptyDeck(), pool: [333] },
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+    };
+    saveRtaDeckLibrary("deckkey", lib2);
+    const loaded = loadRtaDeckLibrary("deckkey");
+    assert.equal(loaded.decks.length, 2);
+    assert.equal(loaded.activeId, id2);
+    assert.equal(activeRtaDeckEntry(loaded).name, "我的暴走隊");
+    assert.deepEqual(activeRtaDeckEntry(loaded).deck.pool, [333]);
+    assert.deepEqual(loaded.decks[0].deck.pool, [111, 222], "原本的 Deck 不受影響");
+
+    // 名稱清理
+    assert.equal(sanitizeRtaDeckName("   "), "我的 RTA Deck");
+    assert.equal(sanitizeRtaDeckName("x".repeat(80)).length, 40);
+    assert.equal(sanitizeRtaDeckName("", "備用名稱"), "備用名稱");
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+  }
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);
