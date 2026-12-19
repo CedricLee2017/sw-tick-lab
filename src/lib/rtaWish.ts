@@ -123,6 +123,8 @@ export interface RtaWishSpeedChainConfig {
   anchorValue: number;
   /** 速度鏈順序（unit id，由快到慢） */
   order: number[];
+  /** 被指定不列入速度鏈的魔靈（unit id；仍保留配裝條件與計算，只是不套用速度鏈條件） */
+  excluded: number[];
   /** 速度鏈中特定魔靈的面板速度限制（unit id → { min, max }；0 = 不限） */
   unitLimits: Record<number, RtaWishUnitSpeedLimit>;
 }
@@ -252,6 +254,7 @@ export function createEmptyRtaWishSpeedChain(): RtaWishSpeedChainConfig {
     anchorMode: "panel",
     anchorValue: 0,
     order: [],
+    excluded: [],
     unitLimits: {},
   };
 }
@@ -271,6 +274,15 @@ export function cleanRtaWishSpeedChain(raw: unknown): RtaWishSpeedChainConfig {
           (r.order as unknown[])
             .map((v) => Math.round(Number(v)))
             .filter((v) => Number.isInteger(v) && v !== 0),
+        ),
+      ]
+    : [];
+  const excluded = Array.isArray(r.excluded)
+    ? [
+        ...new Set(
+          (r.excluded as unknown[])
+            .map((v) => Math.round(Number(v)))
+            .filter((v) => Number.isInteger(v) && v > 0),
         ),
       ]
     : [];
@@ -297,6 +309,7 @@ export function cleanRtaWishSpeedChain(raw: unknown): RtaWishSpeedChainConfig {
     anchorMode: r.anchorMode === "bonus" ? "bonus" : "panel",
     anchorValue: clampInt(r.anchorValue, 0, 100_000),
     order,
+    excluded,
     unitLimits,
   };
 }
@@ -1604,7 +1617,7 @@ export function planRtaWishes(
   if (chainEnabled) {
     const missingCount = feasible.filter((ctx) => !chainPosOf.has(idxOfCtx.get(ctx) as number)).length;
     if (missingCount > 0) {
-      warnings.push(`速度鏈順序漏了 ${missingCount} 隻已設定魔靈，這些魔靈這次不套用速度鏈條件。`);
+      warnings.push(`有 ${missingCount} 隻已設定魔靈不在速度鏈中，這次不套用速度鏈條件。`);
     }
   }
   /** 這隻在速度鏈上的面板速度下限（最後一隻下限＋個別下限取大；0 = 不限） */

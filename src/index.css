@@ -2365,7 +2365,27 @@ p { margin: 0; }
   cursor: pointer;
 }
 .rta-wish-chain-move:hover:not(:disabled) { color: var(--gold); border-color: rgba(242, 198, 92, .45); }
+.rta-wish-chain-move.remove:hover:not(:disabled) { color: var(--red, #ff7b7b); border-color: rgba(239, 99, 99, .5); }
 .rta-wish-chain-move:disabled { opacity: .32; cursor: default; }
+.rta-wish-chain-excluded {
+  border-top: 1px dashed var(--line-soft);
+  padding-top: 6px;
+}
+.rta-wish-chain-excluded-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: rgba(11, 17, 32, .32);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rta-wish-chain-excluded-chip:hover { color: var(--gold); border-color: rgba(242, 198, 92, .45); }
 .rta-wish-chain-result {
   border: 1px solid var(--line-soft);
   border-radius: 10px;

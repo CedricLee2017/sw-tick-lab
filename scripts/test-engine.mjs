@@ -4729,6 +4729,7 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
     anchorMode: "panel",
     anchorValue: 0,
     order: [],
+    excluded: [],
     unitLimits: {},
   });
   assert.deepEqual(cleanRtaWishSpeedChain(null), empty);
@@ -4739,6 +4740,7 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
     anchorMode: "weird",
     anchorValue: -5,
     order: [3, "3", 0, "x", 5],
+    excluded: [9, "9", 0, "x", -2, 11],
     unitLimits: {
       3: { min: 200, max: 0 },
       0: { min: 100, max: 200 },
@@ -4754,6 +4756,7 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
   assert.equal(cleaned.anchorMode, "panel");
   assert.equal(cleaned.anchorValue, 0);
   assert.deepEqual(cleaned.order, [3, 5], "順序去重、濾掉無效值");
+  assert.deepEqual(cleaned.excluded, [9, 11], "不列入速度鏈的名單去重、濾掉無效值");
   assert.deepEqual(cleaned.unitLimits, { 3: { min: 200, max: 0 }, 7: { min: 0, max: 300 } }, "只留有效的個別速度限制");
   const bonus = cleanRtaWishSpeedChain({ anchorMode: "bonus", anchorValue: 170.4, gapMin: 1, gapMax: 1 });
   assert.equal(bonus.anchorMode, "bonus");
@@ -4775,6 +4778,7 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
       anchorMode: "bonus",
       anchorValue: 170,
       order: [11, 22, 33],
+      excluded: [22, 44],
       unitLimits: { 11: { min: 180, max: 0 }, 22: { min: 0, max: 220 }, 33: { min: 0, max: 0 } },
     },
   });
@@ -4782,10 +4786,12 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
   assert.equal(norm.wishSpeedChain.anchorMode, "bonus");
   assert.equal(norm.wishSpeedChain.anchorValue, 170);
   assert.deepEqual(norm.wishSpeedChain.order, [11, 22, 33]);
+  assert.deepEqual(norm.wishSpeedChain.excluded, [22, 44]);
   assert.deepEqual(norm.wishSpeedChain.unitLimits, { 11: { min: 180, max: 0 }, 22: { min: 0, max: 220 } });
   assert.equal(engine.normalizeRtaDeckState({ ...deck }).wishSpeedChain.enabled, false, "舊存檔沒有速度鏈時補預設值");
   const removed = engine.removePoolUnits(norm, [22]);
   assert.deepEqual(removed.wishSpeedChain.order, [11, 33]);
+  assert.deepEqual(removed.wishSpeedChain.excluded, [44], "移除魔靈時也從不列入速度鏈名單清掉");
   assert.deepEqual(removed.wishSpeedChain.unitLimits, { 11: { min: 180, max: 0 } }, "移除魔靈時順便清掉牠的個別速度限制");
 });
 

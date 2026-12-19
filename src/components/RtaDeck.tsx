@@ -1409,10 +1409,15 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const wishChainUnitLimits = wishChainCfg.unitLimits ?? {};
   const activeWishIds = poolRows.filter((row) => rtaWishIsActive(wishes[row.unit.id])).map((row) => row.unit.id);
   const storedWishOrder = wishChainCfg.order ?? [];
+  const excludedChainSet = new Set(wishChainCfg.excluded ?? []);
+  /** 有參與計算、且沒有被指定排除在速度鏈外的魔靈（依池順序） */
+  const chainCandidateIds = activeWishIds.filter((id) => !excludedChainSet.has(id));
   const wishChainOrderIds = [
-    ...storedWishOrder.filter((id) => activeWishIds.includes(id)),
-    ...activeWishIds.filter((id) => !storedWishOrder.includes(id)),
+    ...storedWishOrder.filter((id) => chainCandidateIds.includes(id)),
+    ...chainCandidateIds.filter((id) => !storedWishOrder.includes(id)),
   ];
+  /** 已設定配裝條件但被移出速度鏈的魔靈（可在下方按一下重新加入） */
+  const excludedChainActiveIds = activeWishIds.filter((id) => excludedChainSet.has(id));
   const wishChainLastId = wishChainOrderIds.length > 0 ? wishChainOrderIds[wishChainOrderIds.length - 1] : null;
   const wishChainLastUnit = wishChainLastId != null ? unitOf(wishChainLastId) : undefined;
   const wishChainLastMonster = monsterOfUnit(wishChainLastUnit);
@@ -1782,6 +1787,41 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     applySpeedChain(
       (cfg) => ({ ...cfg, order }),
       `調整速度鏈順序：${unit ? unitLabel(unit) : "魔靈"} ${dir < 0 ? "往前" : "往後"}`,
+    );
+  };
+
+  /** 把某隻魔靈從速度鏈移除（仍保留配裝條件與參與計算，只是不套用速度鏈條件；可按復原還原） */
+  const removeWishChainUnit = (unitId: number) => {
+    const unit = unitOf(unitId);
+    applySpeedChain(
+      (cfg) => ({
+        ...cfg,
+        order: (cfg.order ?? []).filter((id) => id !== unitId),
+        excluded: [...new Set([...(cfg.excluded ?? []), unitId])],
+      }),
+      `從速度鏈移除 ${unit ? unitLabel(unit) : "魔靈"}`,
+    );
+    if (wishChainLimitEditId === unitId) setWishChainLimitEditId(null);
+  };
+
+  /** 把先前移出速度鏈的魔靈重新加入（排在最後面，可再用 ↑↓ 調整） */
+  const includeWishChainUnit = (unitId: number) => {
+    const unit = unitOf(unitId);
+    applySpeedChain(
+      (cfg) => ({
+        ...cfg,
+        order: [...wishChainOrderIds.filter((id) => id !== unitId), unitId],
+        excluded: (cfg.excluded ?? []).filter((id) => id !== unitId),
+      }),
+      `重新列入速度鏈 ${unit ? unitLabel(unit) : "魔靈"}`,
+    );
+  };
+
+  /** 把所有已設定魔靈重新列入速度鏈 */
+  const restoreAllWishChainUnits = () => {
+    applySpeedChain(
+      (cfg) => ({ ...cfg, order: [...activeWishIds], excluded: [] }),
+      "恢復全部速度鏈魔靈",
     );
   };
 
@@ -2724,7 +2764,9 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 </div>
                 {wishChainOrderIds.length === 0 ? (
                   <div className="tiny dim">
-                    還沒有任何已設定的魔靈可排入速度鏈：先點魔靈圖示，在「配裝條件」分頁設定並儲存，魔靈就會自動接在速度鏈後面。
+                    {activeWishIds.length > 0
+                      ? "已設定的魔靈目前都被移出速度鏈了；可在下方「未列入速度鏈」按一下重新加入，或按「恢復全部」。"
+                      : "還沒有任何已設定的魔靈可排入速度鏈：先點魔靈圖示，在「配裝條件」分頁設定並儲存，魔靈就會自動接在速度鏈後面。"}
                   </div>
                 ) : (
                   <div className="rta-wish-chain-list">
@@ -2792,6 +2834,14 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                               title="往後（更慢）"
                             >
                               <ArrowDown size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="rta-wish-chain-move remove"
+                              onClick={() => removeWishChainUnit(id)}
+                              title="從速度鏈移除（配裝條件與計算仍保留；可按「復原」還原）"
+                            >
+                              <Trash2 size={10} />
                             </button>
                           </span>
                         </div>
@@ -2881,6 +2931,34 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     </div>
                   );
                 })()}
+                {excludedChainActiveIds.length > 0 && (
+                  <div className="rta-wish-chain-excluded row wrap" style={{ gap: 5, alignItems: "center" }}>
+                    <span className="tiny dim">未列入速度鏈（{excludedChainActiveIds.length}）：</span>
+                    {excludedChainActiveIds.map((id) => {
+                      const unit = unitOf(id);
+                      if (!unit) return null;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className="rta-wish-chain-excluded-chip"
+                          onClick={() => includeWishChainUnit(id)}
+                          title="按一下重新加入速度鏈（排在最後面；配裝條件與計算仍保留）"
+                        >
+                          <Plus size={10} /> {unitLabel(unit)}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={restoreAllWishChainUnits}
+                      title="把所有已設定魔靈重新列入速度鏈"
+                    >
+                      恢復全部
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

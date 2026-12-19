@@ -436,6 +436,7 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
     wishSpeedChain: {
       ...(deck.wishSpeedChain ?? createEmptyRtaWishSpeedChain()),
       order: (deck.wishSpeedChain?.order ?? []).filter((id) => !remove.has(id)),
+      excluded: (deck.wishSpeedChain?.excluded ?? []).filter((id) => !remove.has(id)),
       unitLimits: Object.fromEntries(
         Object.entries(deck.wishSpeedChain?.unitLimits ?? {}).filter(([key]) => !remove.has(Number(key))),
       ),
