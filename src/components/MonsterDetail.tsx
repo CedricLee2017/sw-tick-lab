@@ -23,6 +23,7 @@ export function MonsterDetailModal({
   ownerName,
   unitName,
   note,
+  extraChips,
   custom,
   onRename,
   onRemoveCustom,
@@ -46,6 +47,8 @@ export function MonsterDetailModal({
   unitName?: string;
   /** 面板下方的補充說明（例如「依預設隊快照計算」） */
   note?: string;
+  /** 顯示在「原生／符文／神器」標籤下方的附加標籤（例如配裝條件的計算狀態） */
+  extraChips?: ReactNode;
   /** 自訂魔靈：顯示移除按鈕 */
   custom?: boolean;
   /** 有提供時顯示改名欄位 */
@@ -96,6 +99,12 @@ export function MonsterDetailModal({
         <span className="chip muted">神器 {artifacts.length}/2</span>
         {custom && <span className="chip gold">自訂魔靈</span>}
       </div>
+
+      {extraChips && (
+        <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
+          {extraChips}
+        </div>
+      )}
 
       {onRename && (
         <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>

@@ -108,9 +108,10 @@ import { scoreOf } from "../lib/optimizer";
 import { RtaDeckNewModal } from "./RtaDeckNewModal";
 import { RtaWishForm } from "./RtaWishForm";
 import { FocusEditor } from "./FocusEditor";
+import { MonsterDetailModal } from "./MonsterDetail";
 import { TEAM_ROLE_LABELS, type TeamRole } from "../lib/teamOptimizer";
 import { baseStats, defaultBonus, effectiveSetCounts, setSummary, statsForRunes } from "../lib/stats";
-import type { Account, Artifact, Monster, Rune, Unit } from "../lib/types";
+import type { Account, Artifact, Monster, Rune, Stats, Unit } from "../lib/types";
 import { MonsterPickerModal, sortMonsterEntries, type MonsterEntry } from "./MonsterPicker";
 import { SwcSamplePanel } from "./SwcSamplePanel";
 import {
@@ -1414,6 +1415,23 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     wishRuneUnitId != null ? wishPlan?.units.find((u) => u.unitId === wishRuneUnitId) ?? null : null;
   const wishResultRunes: Rune[] = wishResultUnit
     ? wishResultUnit.runeIds.map((id) => runeMap.get(id)).filter((r): r is Rune => !!r)
+    : [];
+  /** 條件配符結果的小視窗：用和「預設隊面板」相同的魔靈面板顯示（圖示、星級、等級、基礎＋加成、魔礦效果） */
+  const wishResultUnitInfo = wishResultUnit ? unitOf(wishResultUnit.unitId) : undefined;
+  const wishResultMonster = wishResultUnit
+    ? monsterOfUnit(wishResultUnitInfo) ?? MONSTER_MAP.get(wishResultUnit.master)
+    : undefined;
+  const wishResultBase = wishResultMonster
+    ? baseStats(wishResultMonster, wishResultUnitInfo?.stars ?? 6, wishResultUnitInfo?.level ?? 40)
+    : undefined;
+  const wishResultStats: Stats | null = wishResultUnit?.stats
+    ? { ...wishResultUnit.stats, panelSpd: wishResultUnit.stats.spd, ehp: 0, tick: 0 }
+    : null;
+  /** 求解時使用的神器（RTA 配裝的神器） */
+  const wishResultArtifacts: Artifact[] = wishResultUnit
+    ? (account?.rta?.loadouts?.[wishResultUnit.unitId]?.artifacts ?? [])
+        .map((id) => artifactMap.get(id))
+        .filter((a): a is Artifact => !!a)
     : [];
 
   /**
@@ -3906,67 +3924,50 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       )}
 
       {/* ── 配裝條件計算結果的符文配置 ───────────────── */}
-      {wishResultUnit && (
-        <Modal
+      {wishResultUnit && wishResultMonster && wishResultBase && wishResultStats && (
+        <MonsterDetailModal
+          key={wishResultUnit.unitId}
           title={`${wishResultUnit.name} · 條件配符結果`}
+          monster={wishResultMonster}
+          base={wishResultBase}
+          stats={wishResultStats}
+          stars={wishResultUnitInfo?.stars ?? 6}
+          level={wishResultUnitInfo?.level ?? 40}
+          runes={wishResultRunes}
+          artifacts={wishResultArtifacts}
+          badge={<TickBadge spd={wishResultStats.spd} rta />}
+          unitName={wishResultUnit.name}
+          ownerName={wishResultUnitInfo ? unitLabel(wishResultUnitInfo) : wishResultUnit.name}
+          extraChips={
+            <>
+              <span className={`chip ${wishResultUnit.status === "ok" ? "green" : wishResultUnit.status === "partial" ? "gold" : "red"}`}>
+                {WISH_STATUS_LABEL[wishResultUnit.status]}
+              </span>
+              {viewedWishes[wishResultUnit.unitId] && (
+                <span className="chip muted" title={wishConditionTitle(viewedWishes[wishResultUnit.unitId])}>
+                  條件：{rtaWishSetSummary(viewedWishes[wishResultUnit.unitId])} · {rtaWishMainSummary(viewedWishes[wishResultUnit.unitId])}
+                </span>
+              )}
+              {wishResultUnit.misses.length > 0 && (
+                <span className="chip gold" title={wishResultUnit.misses.map(wishMissText).join("；")}>
+                  ⚠ {wishResultUnit.misses.map(wishMissText).join("；")}
+                </span>
+              )}
+              {wishResultUnit.stats && (
+                <span className="chip gold">
+                  面板速度 <b className="mono">{fmt(wishResultUnit.stats.spd)}</b>
+                </span>
+              )}
+            </>
+          }
+          note={
+            wishResultUnit.standaloneOk
+              ? "這是與其他魔靈同時分配（符文不重複）後，這隻配到的符文配置；上方數值為 RTA 面板（符文＋神器，不含速度建築與隊長技），本工具模擬不會改寫遊戲存檔。"
+              : "這隻在不考慮其他魔靈時單獨測試就已經做不到，這裡顯示最接近條件的配法供參考；它沒有佔用其他魔靈的符文。"
+          }
           onClose={() => setWishRuneUnitId(null)}
           width={860}
-        >
-          <div className="row wrap" style={{ gap: 6 }}>
-            <span className={`chip ${wishResultUnit.status === "ok" ? "green" : wishResultUnit.status === "partial" ? "gold" : "red"}`}>
-              {WISH_STATUS_LABEL[wishResultUnit.status]}
-            </span>
-            {wishResultUnit.misses.length > 0 && (
-              <span className="chip gold" title={wishResultUnit.misses.map(wishMissText).join("；")}>
-                ⚠ {wishResultUnit.misses.map(wishMissText).join("；")}
-              </span>
-            )}
-            {viewedWishes[wishResultUnit.unitId] && (
-              <span className="chip muted">條件：{rtaWishSetSummary(viewedWishes[wishResultUnit.unitId])} · {rtaWishMainSummary(viewedWishes[wishResultUnit.unitId])}</span>
-            )}
-            {wishResultUnit.stats && (
-              <>
-                <span className="chip gold">速度 <b className="mono">{fmt(wishResultUnit.stats.spd)}</b></span>
-                <span className="chip muted">HP {fmt(wishResultUnit.stats.hp)}</span>
-                <span className="chip muted">ATK {fmt(wishResultUnit.stats.atk)}</span>
-                <span className="chip muted">DEF {fmt(wishResultUnit.stats.def)}</span>
-                <span className="chip muted">暴率 {fmt(wishResultUnit.stats.cr)}%</span>
-                <span className="chip muted">暴傷 {fmt(wishResultUnit.stats.cd)}%</span>
-                <span className="chip muted">命中 {fmt(wishResultUnit.stats.acc)}%</span>
-                <span className="chip muted">抵抗 {fmt(wishResultUnit.stats.res)}%</span>
-              </>
-            )}
-          </div>
-          <div className="row between" style={{ marginTop: 16, marginBottom: 8 }}>
-            <div className="card-title">符文</div>
-            <span className="tiny dim">{wishResultRunes.length} / 6 · 套裝 {wishResultRunes.length > 0 ? setSummary(setsOf(wishResultRunes)) : "—"}</span>
-          </div>
-          {wishResultRunes.length === 0 ? (
-            <div className="empty tiny">沒有符文</div>
-          ) : (
-            <RuneBoard
-              runes={wishResultRunes}
-              renderRune={(r: Rune) => (
-                <RuneCard
-                  rune={r}
-                  owner={ownerOfRune(r)}
-                  usage={usageOfRune(r)}
-                  locked={lockedSet.has(r.id)}
-                  excluded={excludedSet.has(r.id)}
-                  onToggleLock={() => toggleRuneFlag("locked", r.id)}
-                  onToggleExclude={() => toggleRuneFlag("excluded", r.id)}
-                >
-                  <span className="tiny dim">條件目標：{wishResultUnit.name}</span>
-                </RuneCard>
-              )}
-            />
-          )}
-          <div className="tiny dim" style={{ marginTop: 12, lineHeight: 1.6 }}>
-            {wishResultUnit.standaloneOk
-              ? "這是與其他魔靈同時分配（符文不重複）後，這隻配到的符文配置（本工具模擬，不會改寫遊戲存檔）。"
-              : "這隻在不考慮其他魔靈時單獨測試就已經做不到，這裡顯示最接近條件的配法供參考；它沒有佔用其他魔靈的符文。"}
-          </div>
-        </Modal>
+        />
       )}
 
       {/* ── 組合的符文配置明細 ───────────────────── */}
