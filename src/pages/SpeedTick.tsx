@@ -82,6 +82,15 @@ function emptyState(): CalcState {
   };
 }
 
+/** 舊版自動加入的名稱是純英文（例如 Lushen）；載入時換成含中文的顯示名稱（風小丑 Lushen） */
+function refreshUnitNames(units: TickCalcUnit[] | undefined): TickCalcUnit[] {
+  if (!units) return [];
+  return units.map((u) => {
+    const m = MONSTER_MAP.get(u.monsterId);
+    return m && u.name === m.en ? { ...u, name: m.name } : u;
+  });
+}
+
 function loadState(): CalcState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -96,7 +105,7 @@ function loadState(): CalcState {
       totemRed: v.totemRed ?? totem,
       leadRed: v.leadRed ?? lead,
       sortBy: v.sortBy ?? "added",
-      units: v.units?.length ? v.units : defaultUnits(),
+      units: v.units?.length ? refreshUnitNames(v.units) : defaultUnits(),
       boosts: v.boosts ?? [],
       mods: v.mods ?? [],
       adds: v.adds ?? [],
@@ -109,7 +118,8 @@ function loadState(): CalcState {
 function loadSaves(): SavedCalc[] {
   try {
     const raw = localStorage.getItem(SAVES_KEY);
-    return raw ? (JSON.parse(raw) as SavedCalc[]) : [];
+    if (!raw) return [];
+    return (JSON.parse(raw) as SavedCalc[]).map((s) => ({ ...s, units: refreshUnitNames(s.units) }));
   } catch {
     return [];
   }
@@ -443,7 +453,7 @@ export default function SpeedTickPage() {
     setTotemRed(s.totemRed);
     setLeadRed(s.leadRed);
     setSortBy(s.sortBy ?? "added");
-    setUnits(s.units);
+    setUnits(refreshUnitNames(s.units));
     setBoosts(s.boosts ?? []);
     setMods(s.mods ?? []);
     setAdds(s.adds ?? []);

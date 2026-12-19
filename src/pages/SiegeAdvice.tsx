@@ -61,12 +61,13 @@ function orderedTeamLabel(data: SiegeDataset, ids: number[]): string {
   return speedLeaderFirst(ids).map((id) => displayMonsterName(data, id)).join(" / ");
 }
 
-/** 優先使用 SWGT 紀錄中的名稱；紀錄沒有的自訂角色則回退到內建魔靈資料 */
+/** 優先使用 SWGT 紀錄中的名稱並補上中文；紀錄沒有的自訂角色則回退到內建魔靈資料 */
 function displayMonsterName(data: SiegeDataset, id: number): string {
   const datasetName = data.monsters[String(id)]?.name;
-  const appName = MONSTER_MAP.get(id)?.name;
-  if (datasetName && !datasetName.startsWith("#")) return datasetName;
-  return appName || datasetName || `#${id}`;
+  const app = MONSTER_MAP.get(id);
+  const base = datasetName && !datasetName.startsWith("#") ? datasetName : app?.name ?? datasetName ?? `#${id}`;
+  const zh = app?.zh;
+  return zh && !base.includes(zh) ? `${zh} ${base}` : base;
 }
 
 function SgTeam({

@@ -187,11 +187,12 @@ export function indexLuckDataset(ds: LuckDataset): LuckIndex {
 /** 把我們的魔靈對到資料檔（先看 id，再看名稱＋屬性） */
 export function findLuckEntry(
   index: LuckIndex,
-  monster: { id: number; name: string; el: number },
+  monster: { id: number; name: string; el: number; en?: string },
 ): LuckDatasetEntry | null {
   const byId = index.byCid.get(monster.id) ?? index.byId.get(monster.id);
   if (byId) return byId;
-  const list = index.byName.get(monster.name.trim().toLowerCase());
+  // Lucksack 資料檔用英文名；MONSTER_MAP 的 name 已含中文，所以優先用 en
+  const list = index.byName.get((monster.en ?? monster.name).trim().toLowerCase());
   if (!list || list.length === 0) return null;
   return list.find((e) => e.el === monster.el) ?? list[0];
 }

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useMemo } from "react";
 import { del, get, set } from "idb-keyval";
 import monstersJson from "./data/monsters.json";
+import { MONSTER_ZH_BY_ID } from "./lib/monsterNames";
 import { PARSE_VERSION, parseAccountJSON } from "./lib/parse";
 import { defaultBonus } from "./lib/stats";
 import { useAuth } from "./lib/auth";
@@ -9,16 +10,32 @@ import { mergeLibrary, pullLibrary, pushLibrary } from "./lib/librarySync";
 import { DEFAULT_RUNE_TAGS } from "./lib/runeTags";
 import type { Account, BonusConfig, FocusEntry, Monster, RtaData, Rune, RuneTagRule, Stats, Unit } from "./lib/types";
 
-export const MONSTERS = monstersJson as unknown as Monster[];
+const RAW_MONSTERS = monstersJson as unknown as Monster[];
+
+/**
+ * 魔靈圖鑑：name 為「中文名 英文名」（例如「水仙人 Woosa」），
+ * en 保留原始英文名、zh 保留中文名，讓所有顯示 m.name 的地方自動補上中文。
+ */
+export const MONSTERS: Monster[] = RAW_MONSTERS.map((m) => {
+  const zh = MONSTER_ZH_BY_ID[m.id] ?? "";
+  return { ...m, en: m.name, zh, name: zh ? `${zh} ${m.name}` : m.name };
+});
 export const MONSTER_MAP = new Map<number, Monster>(MONSTERS.map((m) => [m.id, m]));
 
 export function monsterOf(id: number): Monster | undefined {
   return MONSTER_MAP.get(id);
 }
 
+/** 魔靈顯示名稱（中文名 + 英文名；舊資料或找不到時退回 #id） */
 export function monsterLabel(id: number): string {
   const m = MONSTER_MAP.get(id);
   return m ? m.name : `#${id}`;
+}
+
+/** 魔靈的中文名稱（屬性 + 家族，例如「水仙人」）；沒有中文資料時退回顯示名稱 */
+export function monsterZhLabel(id: number): string {
+  const m = MONSTER_MAP.get(id);
+  return m?.zh || (m ? m.name : `#${id}`);
 }
 
 /** 魔靈的顯示名稱：有自訂名稱時優先使用，否則用圖鑑名稱 */
@@ -97,12 +114,17 @@ function canonicalizeLibrary(
 }
 
 /**
- * 產生不重複的魔靈名稱：第一次使用圖鑑原名，之後依序加上 2、3、4…
- * 例如「水仙人」→「水仙人2」→「水仙人3」。
+ * 產生不重複的魔靈名稱：第一次使用中文名稱（屬性 + 家族，例如「水仙人」），
+ * 之後依序加上 2、3、4…；帳號內已有同種魔靈時也會從 2 開始。
  */
 export function nextUnitName(master: number, units: Pick<Unit, "master" | "name">[], base?: string): string {
-  const name = base?.trim() || monsterLabel(master);
-  const used = new Set(units.map((u) => unitLabel(u)));
+  const name = base?.trim() || monsterZhLabel(master);
+  const used = new Set<string>();
+  for (const u of units) {
+    used.add(unitLabel(u));
+    // 未自訂名稱的魔靈同時佔用其中文名稱（例如帳號已有一隻 Woosa，新增第二隻會叫「水仙人2」）
+    if (!u.name?.trim()) used.add(monsterZhLabel(u.master));
+  }
   if (!used.has(name)) return name;
   for (let n = 2; n < 1000; n++) {
     const candidate = `${name}${n}`;

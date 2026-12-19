@@ -204,7 +204,7 @@ export default function MonstersPage() {
                 placeholder={m.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
-              <span className="hint">同一隻魔靈可以練好幾隻；重複時會自動在名稱後面加數字（例如 {m.name}2）。</span>
+              <span className="hint">同一隻魔靈可以練好幾隻；重複時會自動在名稱後面加數字（例如 {m.zh || m.name}2）。</span>
             </div>
 
             <div className="grid split-2" style={{ gap: 10, marginTop: 10 }}>

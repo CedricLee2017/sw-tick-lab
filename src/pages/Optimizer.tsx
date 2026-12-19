@@ -832,7 +832,7 @@ export default function OptimizerPage() {
                 value={monsterId}
                 onChange={setMonsterId}
                 options={account ? ownedMonsters : undefined}
-                placeholder={account ? "搜尋帳號內的魔靈…" : "搜尋魔靈（英文名）…"}
+                placeholder={account ? "搜尋帳號內的魔靈…" : "搜尋魔靈（中文 / 英文）…"}
               />
               {anyMonster && (
                 <div className="row tiny dim" style={{ gap: 6, marginTop: 2 }}>

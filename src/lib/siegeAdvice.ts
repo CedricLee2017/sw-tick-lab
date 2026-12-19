@@ -2,6 +2,7 @@
  * 據點進攻建議：解析 SWGT 3MDC Battle Logs，統整進攻隊 / 防守隊 / 怪物勝率，
  * 並依 Nosna44 的實戰紀錄推薦進攻隊與防守核心。
  */
+import { MONSTER_ZH_BY_ID } from "./monsterNames";
 
 export interface SiegeMonsterInfo {
   name: string;
@@ -222,7 +223,12 @@ export function siegeSeasonRangeLabel(seasons: string[]): string {
 }
 
 export function siegeMonsterName(data: SiegeDataset | null, id: number): string {
-  return data?.monsters?.[String(id)]?.name ?? `#${id}`;
+  const raw = data?.monsters?.[String(id)]?.name;
+  if (!raw) return `#${id}`;
+  if (raw.startsWith("#")) return raw;
+  // SWGT 紀錄只有英文名，補上本站的中文名稱（水仙人 Woosa 這種格式）
+  const zh = MONSTER_ZH_BY_ID[id];
+  return zh && !raw.includes(zh) ? `${zh} ${raw}` : raw;
 }
 
 export function siegeMonsterIcon(data: SiegeDataset | null, id: number): string {

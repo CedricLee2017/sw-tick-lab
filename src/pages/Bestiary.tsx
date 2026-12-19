@@ -231,7 +231,7 @@ export default function BestiaryPage() {
               <input
                 className="input"
                 style={{ width: 220, paddingLeft: 28 }}
-                placeholder="搜尋魔靈名稱（英文）…"
+                placeholder="搜尋魔靈名稱（中文 / 英文）…"
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);

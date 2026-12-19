@@ -1,0 +1,978 @@
+{
+ "-10000": {
+  "en_family": "Devilmon",
+  "zh_family": "惡魔怪"
+ },
+ "10100": {
+  "en_family": "Fairy",
+  "zh_family": "仙女"
+ },
+ "10200": {
+  "en_family": "Imp",
+  "zh_family": "小惡魔"
+ },
+ "10300": {
+  "en_family": "Pixie",
+  "zh_family": "小仙子"
+ },
+ "10400": {
+  "en_family": "Yeti",
+  "zh_family": "雪人怪"
+ },
+ "10500": {
+  "en_family": "Harpy",
+  "zh_family": "鳥身女妖"
+ },
+ "10600": {
+  "en_family": "Hellhound",
+  "zh_family": "地獄犬"
+ },
+ "10700": {
+  "en_family": "Warbear",
+  "zh_family": "戰鬥之熊"
+ },
+ "10800": {
+  "en_family": "Elemental",
+  "zh_family": "元素"
+ },
+ "10900": {
+  "en_family": "Garuda",
+  "zh_family": "哥魯達"
+ },
+ "11000": {
+  "en_family": "Inugami",
+  "zh_family": "犬神"
+ },
+ "11100": {
+  "en_family": "Salamander",
+  "zh_family": "塞拉曼德"
+ },
+ "11200": {
+  "en_family": "Nine-tailed Fox",
+  "zh_family": "九尾狐"
+ },
+ "11300": {
+  "en_family": "Serpent",
+  "zh_family": "巨蟒"
+ },
+ "11400": {
+  "en_family": "Golem",
+  "zh_family": "傀儡"
+ },
+ "11500": {
+  "en_family": "Griffon",
+  "zh_family": "格里芬"
+ },
+ "11600": {
+  "en_family": "Undine",
+  "zh_family": "溫蒂妮"
+ },
+ "11700": {
+  "en_family": "Inferno",
+  "zh_family": "地獄之火"
+ },
+ "11800": {
+  "en_family": "Sylph",
+  "zh_family": "精靈"
+ },
+ "11900": {
+  "en_family": "Sylphid",
+  "zh_family": "希爾菲德"
+ },
+ "12000": {
+  "en_family": "High Elemental",
+  "zh_family": "最高元素"
+ },
+ "12100": {
+  "en_family": "Harpu",
+  "zh_family": "哈勒普"
+ },
+ "12200": {
+  "en_family": "Slime",
+  "zh_family": "史萊姆"
+ },
+ "12300": {
+  "en_family": "Forest Keeper",
+  "zh_family": "叢林守衛"
+ },
+ "12400": {
+  "en_family": "Mushroom",
+  "zh_family": "蘑菇怪"
+ },
+ "12500": {
+  "en_family": "Maned Boar",
+  "zh_family": "鬃毛野豬"
+ },
+ "12600": {
+  "en_family": "Monster Flower",
+  "zh_family": "藤刺地獄花"
+ },
+ "12700": {
+  "en_family": "Ghost",
+  "zh_family": "幽靈"
+ },
+ "12800": {
+  "en_family": "Low Elemental",
+  "zh_family": "下級元素"
+ },
+ "12900": {
+  "en_family": "Mimic",
+  "zh_family": "寶箱怪"
+ },
+ "13000": {
+  "en_family": "Horned Frog",
+  "zh_family": "角蛙"
+ },
+ "13100": {
+  "en_family": "Sandman",
+  "zh_family": "夢魔"
+ },
+ "13200": {
+  "en_family": "Howl",
+  "zh_family": "霍爾"
+ },
+ "13300": {
+  "en_family": "Succubus",
+  "zh_family": "魅魔"
+ },
+ "13400": {
+  "en_family": "Joker",
+  "zh_family": "小丑"
+ },
+ "13500": {
+  "en_family": "Ninja",
+  "zh_family": "忍者"
+ },
+ "13600": {
+  "en_family": "Surprise Box",
+  "zh_family": "驚喜箱"
+ },
+ "13700": {
+  "en_family": "Bearman",
+  "zh_family": "比爾曼"
+ },
+ "13800": {
+  "en_family": "Valkyrja",
+  "zh_family": "瓦爾基里"
+ },
+ "13900": {
+  "en_family": "Pierrette",
+  "zh_family": "皮埃雷"
+ },
+ "14000": {
+  "en_family": "Werewolf",
+  "zh_family": "狼人"
+ },
+ "14100": {
+  "en_family": "Phantom Thief",
+  "zh_family": "幻影神偷"
+ },
+ "14200": {
+  "en_family": "Angelmon",
+  "zh_family": "天使怪"
+ },
+ "14300": {
+  "en_family": "Rainbowmon",
+  "zh_family": "Rainbowmon"
+ },
+ "14400": {
+  "en_family": "Dragon",
+  "zh_family": "龍"
+ },
+ "14500": {
+  "en_family": "Phoenix",
+  "zh_family": "鳳凰"
+ },
+ "14600": {
+  "en_family": "Chimera",
+  "zh_family": "喀邁拉"
+ },
+ "14700": {
+  "en_family": "Vampire",
+  "zh_family": "吸血鬼"
+ },
+ "14800": {
+  "en_family": "Viking",
+  "zh_family": "維京"
+ },
+ "14900": {
+  "en_family": "Amazon",
+  "zh_family": "亞馬遜"
+ },
+ "15000": {
+  "en_family": "Martial Cat",
+  "zh_family": "功夫貓"
+ },
+ "15200": {
+  "en_family": "Vagabond",
+  "zh_family": "流浪騎士"
+ },
+ "15300": {
+  "en_family": "Epikion Priest",
+  "zh_family": "上犬祭司"
+ },
+ "15400": {
+  "en_family": "Magical Archer",
+  "zh_family": "魔法弓手"
+ },
+ "15500": {
+  "en_family": "Rakshasa",
+  "zh_family": "守護者 羅刹"
+ },
+ "15600": {
+  "en_family": "Bounty Hunter",
+  "zh_family": "賞金獵人"
+ },
+ "15700": {
+  "en_family": "Oracle",
+  "zh_family": "奧雷克爾"
+ },
+ "15800": {
+  "en_family": "Imp Champion",
+  "zh_family": "小惡魔冠軍"
+ },
+ "15900": {
+  "en_family": "Mystic Witch",
+  "zh_family": "神秘女巫"
+ },
+ "16000": {
+  "en_family": "Grim Reaper",
+  "zh_family": "影子收割者"
+ },
+ "16100": {
+  "en_family": "Occult Girl",
+  "zh_family": "神秘人"
+ },
+ "16200": {
+  "en_family": "Death Knight",
+  "zh_family": "死亡騎士"
+ },
+ "16300": {
+  "en_family": "Lich",
+  "zh_family": "瑞奇"
+ },
+ "16400": {
+  "en_family": "Skull Soldier",
+  "zh_family": "骷髏士兵"
+ },
+ "16500": {
+  "en_family": "Living Armor",
+  "zh_family": "亡靈鎧甲"
+ },
+ "16600": {
+  "en_family": "Dragon Knight",
+  "zh_family": "龍騎士"
+ },
+ "16700": {
+  "en_family": "Elite Magical Archer",
+  "zh_family": "菁英魔法弓手"
+ },
+ "16800": {
+  "en_family": "Monkey King",
+  "zh_family": "孫悟空"
+ },
+ "16900": {
+  "en_family": "Samurai",
+  "zh_family": "武士"
+ },
+ "17000": {
+  "en_family": "Archangel",
+  "zh_family": "方舟天使"
+ },
+ "17200": {
+  "en_family": "Drunken Master",
+  "zh_family": "醉拳大師"
+ },
+ "17300": {
+  "en_family": "Kung Fu Girl",
+  "zh_family": "功夫妞"
+ },
+ "17400": {
+  "en_family": "Beast Monk",
+  "zh_family": "神獸僧"
+ },
+ "17500": {
+  "en_family": "Mischievous Bat",
+  "zh_family": "心術蝙蝠"
+ },
+ "17600": {
+  "en_family": "Battle Scorpion",
+  "zh_family": "戰鬥之蠍"
+ },
+ "17700": {
+  "en_family": "Minotauros",
+  "zh_family": "人身牛頭怪"
+ },
+ "17800": {
+  "en_family": "Lizardman",
+  "zh_family": "蜥蜴人"
+ },
+ "17900": {
+  "en_family": "Hell Lady",
+  "zh_family": "地獄夫人"
+ },
+ "18000": {
+  "en_family": "Brownie Magician",
+  "zh_family": "布朗尼法師"
+ },
+ "18100": {
+  "en_family": "Kobold Bomber",
+  "zh_family": "壞精靈炸彈狂"
+ },
+ "18200": {
+  "en_family": "King Angelmon",
+  "zh_family": "帝王天使怪"
+ },
+ "18300": {
+  "en_family": "Sky Dancer",
+  "zh_family": "天空舞女"
+ },
+ "18400": {
+  "en_family": "Taoist",
+  "zh_family": "術士"
+ },
+ "18500": {
+  "en_family": "Beast Hunter",
+  "zh_family": "猛獸獵人"
+ },
+ "18600": {
+  "en_family": "Sage",
+  "zh_family": "仙人"
+ },
+ "18700": {
+  "en_family": "Penguin Knight",
+  "zh_family": "企鵝騎士"
+ },
+ "18800": {
+  "en_family": "Barbaric King",
+  "zh_family": "蠻王"
+ },
+ "18900": {
+  "en_family": "Polar Queen",
+  "zh_family": "極地女王"
+ },
+ "19000": {
+  "en_family": "Battle Mammoth",
+  "zh_family": "戰鬥猛獁"
+ },
+ "19100": {
+  "en_family": "Fairy Queen",
+  "zh_family": "仙女女王"
+ },
+ "19200": {
+  "en_family": "Ifrit",
+  "zh_family": "伊夫裡特"
+ },
+ "19300": {
+  "en_family": "Cow Girl",
+  "zh_family": "卡烏格"
+ },
+ "19400": {
+  "en_family": "Pirate Captain",
+  "zh_family": "海盜船長"
+ },
+ "19500": {
+  "en_family": "Charger Shark",
+  "zh_family": "衝鋒鯊魚"
+ },
+ "19600": {
+  "en_family": "Mermaid",
+  "zh_family": "美人魚"
+ },
+ "19700": {
+  "en_family": "Sea Emperor",
+  "zh_family": "海王"
+ },
+ "19800": {
+  "en_family": "Magic Knight",
+  "zh_family": "魔法劍士"
+ },
+ "19900": {
+  "en_family": "Assassin",
+  "zh_family": "刺客"
+ },
+ "20000": {
+  "en_family": "Neostone Fighter",
+  "zh_family": "晶石鬥士"
+ },
+ "20100": {
+  "en_family": "Neostone Agent",
+  "zh_family": "晶石代理人"
+ },
+ "20200": {
+  "en_family": "Martial Artist",
+  "zh_family": "武道家"
+ },
+ "20300": {
+  "en_family": "Mummy",
+  "zh_family": "米拉"
+ },
+ "20400": {
+  "en_family": "Anubis",
+  "zh_family": "阿努比斯"
+ },
+ "20500": {
+  "en_family": "Desert Queen",
+  "zh_family": "沙漠女王"
+ },
+ "20600": {
+  "en_family": "Horus",
+  "zh_family": "何露斯"
+ },
+ "20700": {
+  "en_family": "Jack-o'-lantern",
+  "zh_family": "傑克燈籠"
+ },
+ "20800": {
+  "en_family": "Frankenstein",
+  "zh_family": "弗蘭肯"
+ },
+ "20900": {
+  "en_family": "Elven Ranger",
+  "zh_family": "精靈巡邏者"
+ },
+ "21000": {
+  "en_family": "Harg",
+  "zh_family": "哈格"
+ },
+ "21100": {
+  "en_family": "Fairy King",
+  "zh_family": "精靈之王"
+ },
+ "21200": {
+  "en_family": "Panda Warrior",
+  "zh_family": "熊猫武士"
+ },
+ "21300": {
+  "en_family": "Dice Magician",
+  "zh_family": "骰子魔導"
+ },
+ "21400": {
+  "en_family": "Harp Magician",
+  "zh_family": "豎琴魔導"
+ },
+ "21500": {
+  "en_family": "Unicorn",
+  "zh_family": "獨角獸"
+ },
+ "21700": {
+  "en_family": "Super Angelmon",
+  "zh_family": "超級天使怪"
+ },
+ "21800": {
+  "en_family": "Paladin",
+  "zh_family": "派拉丁"
+ },
+ "21900": {
+  "en_family": "Chakram Dancer",
+  "zh_family": "環刃舞女"
+ },
+ "22000": {
+  "en_family": "Boomerang Warrior",
+  "zh_family": "旋刀武姬"
+ },
+ "22100": {
+  "en_family": "Dryad",
+  "zh_family": "樹妖"
+ },
+ "22200": {
+  "en_family": "Druid",
+  "zh_family": "德魯伊"
+ },
+ "22400": {
+  "en_family": "Giant Warrior",
+  "zh_family": "狂戰士"
+ },
+ "22600": {
+  "en_family": "Lightning Emperor",
+  "zh_family": "雷帝"
+ },
+ "22700": {
+  "en_family": "Sniper Mk.I",
+  "zh_family": "神秘客MK-I"
+ },
+ "22900": {
+  "en_family": "Cannon Girl",
+  "zh_family": "加農炮葛琳"
+ },
+ "23000": {
+  "en_family": "Vampire Lord",
+  "zh_family": "吸血鬼伯爵"
+ },
+ "23100": {
+  "en_family": "Demon",
+  "zh_family": "撒旦"
+ },
+ "23300": {
+  "en_family": "Gargoyle",
+  "zh_family": "魔岩獸"
+ },
+ "23500": {
+  "en_family": "Beast Rider",
+  "zh_family": "馴獸騎士"
+ },
+ "23700": {
+  "en_family": "Art Master",
+  "zh_family": "畫伯"
+ },
+ "23900": {
+  "en_family": "String Master",
+  "zh_family": "玄琴術士"
+ },
+ "24000": {
+  "en_family": "RYU",
+  "zh_family": "RYU"
+ },
+ "24100": {
+  "en_family": "KEN",
+  "zh_family": "KEN"
+ },
+ "24200": {
+  "en_family": "M. BISON",
+  "zh_family": "M. BISON"
+ },
+ "24300": {
+  "en_family": "DHALSIM",
+  "zh_family": "DHALSIM"
+ },
+ "24400": {
+  "en_family": "CHUN-LI",
+  "zh_family": "CHUN-LI"
+ },
+ "24500": {
+  "en_family": "Striker",
+  "zh_family": "先鋒"
+ },
+ "24600": {
+  "en_family": "Shadow Claw",
+  "zh_family": "暗影爪"
+ },
+ "24700": {
+  "en_family": "Slayer",
+  "zh_family": "殺戮者"
+ },
+ "24800": {
+  "en_family": "Poison Master",
+  "zh_family": "毀滅大師"
+ },
+ "24900": {
+  "en_family": "Blade Dancer",
+  "zh_family": "劍舞者"
+ },
+ "25000": {
+  "en_family": "Onmyouji",
+  "zh_family": "陰陽師"
+ },
+ "25100": {
+  "en_family": "Onimusha",
+  "zh_family": "鬼武者"
+ },
+ "25200": {
+  "en_family": "Mage",
+  "zh_family": "魔導士"
+ },
+ "25300": {
+  "en_family": "Sky Surfer",
+  "zh_family": "星際行者"
+ },
+ "25400": {
+  "en_family": "ROBO",
+  "zh_family": "機械Q寶"
+ },
+ "25600": {
+  "en_family": "Totemist",
+  "zh_family": "魔陣術師"
+ },
+ "25700": {
+  "en_family": "Weapon Master",
+  "zh_family": "兵器大師"
+ },
+ "25800": {
+  "en_family": "Rune Blacksmith",
+  "zh_family": "魔符女匠"
+ },
+ "25900": {
+  "en_family": "Shadowcaster",
+  "zh_family": "幻影術師"
+ },
+ "26000": {
+  "en_family": "Hypnomeow",
+  "zh_family": "夢喵"
+ },
+ "26100": {
+  "en_family": "Battle Angel",
+  "zh_family": "戰鬥天使"
+ },
+ "26200": {
+  "en_family": "GingerBrave",
+  "zh_family": "GingerBrave"
+ },
+ "26300": {
+  "en_family": "Pure Vanilla Cookie",
+  "zh_family": "Pure Vanilla Cookie"
+ },
+ "26400": {
+  "en_family": "Hollyberry Cookie",
+  "zh_family": "Hollyberry Cookie"
+ },
+ "26500": {
+  "en_family": "Espresso Cookie",
+  "zh_family": "Espresso Cookie"
+ },
+ "26600": {
+  "en_family": "Madeleine Cookie",
+  "zh_family": "Madeleine Cookie"
+ },
+ "26700": {
+  "en_family": "Lollipop Warrior",
+  "zh_family": "棒棒糖勇士"
+ },
+ "26800": {
+  "en_family": "Pudding Princess",
+  "zh_family": "布丁公主"
+ },
+ "26900": {
+  "en_family": "Macaron Guard",
+  "zh_family": "馬卡龍警衛隊"
+ },
+ "27000": {
+  "en_family": "Black Tea Bunny",
+  "zh_family": "紅茶淑女"
+ },
+ "27100": {
+  "en_family": "Choco Knight",
+  "zh_family": "巧克力騎士"
+ },
+ "27200": {
+  "en_family": "Puppeteer",
+  "zh_family": "傀儡術師"
+ },
+ "27300": {
+  "en_family": "Altaïr",
+  "zh_family": "Altaïr"
+ },
+ "27400": {
+  "en_family": "Ezio",
+  "zh_family": "Ezio"
+ },
+ "27500": {
+  "en_family": "Bayek",
+  "zh_family": "Bayek"
+ },
+ "27600": {
+  "en_family": "Kassandra",
+  "zh_family": "Kassandra"
+ },
+ "27700": {
+  "en_family": "Eivor",
+  "zh_family": "Eivor"
+ },
+ "27800": {
+  "en_family": "Dual Blade",
+  "zh_family": "雙刃俠"
+ },
+ "27900": {
+  "en_family": "Steel Commander",
+  "zh_family": "鋼鐵騎士團長"
+ },
+ "28000": {
+  "en_family": "Desert Warrior",
+  "zh_family": "沙漠戰士"
+ },
+ "28100": {
+  "en_family": "Gladiatrix",
+  "zh_family": "劍鬥士"
+ },
+ "28200": {
+  "en_family": "Mercenary Queen",
+  "zh_family": "傭兵王"
+ },
+ "28300": {
+  "en_family": "Indra",
+  "zh_family": "因陀羅"
+ },
+ "28500": {
+  "en_family": "Asura",
+  "zh_family": "阿修羅"
+ },
+ "28600": {
+  "en_family": "Devil Maiden",
+  "zh_family": "惡魔少女"
+ },
+ "28900": {
+  "en_family": "Dokkaebi Lord",
+  "zh_family": "鬼怪王"
+ },
+ "29000": {
+  "en_family": "Dokkaebi Princess and Sapsaree",
+  "zh_family": "鬼怪公主與驅鬼犬"
+ },
+ "29100": {
+  "en_family": "Twin Angels",
+  "zh_family": "雙子天使"
+ },
+ "29200": {
+  "en_family": "Geralt",
+  "zh_family": "Geralt"
+ },
+ "29300": {
+  "en_family": "Ciri",
+  "zh_family": "Ciri"
+ },
+ "29400": {
+  "en_family": "Yennefer",
+  "zh_family": "Yennefer"
+ },
+ "29500": {
+  "en_family": "Triss",
+  "zh_family": "Triss"
+ },
+ "29600": {
+  "en_family": "Magic Order Guardian",
+  "zh_family": "魔法教團守護者"
+ },
+ "29700": {
+  "en_family": "Magic Order Swordsinger",
+  "zh_family": "魔法教團劍術師"
+ },
+ "29800": {
+  "en_family": "Magic Order Enchantress",
+  "zh_family": "魔法教團巫術師"
+ },
+ "29900": {
+  "en_family": "Magic Order Elementalist",
+  "zh_family": "魔法教團元素師"
+ },
+ "30000": {
+  "en_family": "Hacker",
+  "zh_family": "駭客"
+ },
+ "30100": {
+  "en_family": "Cyborg",
+  "zh_family": "改造人"
+ },
+ "30200": {
+  "en_family": "Ryomen Sukuna",
+  "zh_family": "兩面宿儺"
+ },
+ "30300": {
+  "en_family": "Satoru Gojo",
+  "zh_family": "五條 悟"
+ },
+ "30400": {
+  "en_family": "Yuji Itadori",
+  "zh_family": "虎杖 悠仁"
+ },
+ "30500": {
+  "en_family": "Megumi Fushiguro",
+  "zh_family": "Megumi Fushiguro"
+ },
+ "30600": {
+  "en_family": "Nobara Kugisaki",
+  "zh_family": "Nobara Kugisaki"
+ },
+ "30700": {
+  "en_family": "Drakan Warrior",
+  "zh_family": "德拉坎戰士"
+ },
+ "30800": {
+  "en_family": "Hayato",
+  "zh_family": "隼人"
+ },
+ "30900": {
+  "en_family": "Werner",
+  "zh_family": "維爾納"
+ },
+ "31000": {
+  "en_family": "Rick",
+  "zh_family": "瑞克"
+ },
+ "31100": {
+  "en_family": "Tetsuya",
+  "zh_family": "哲也"
+ },
+ "31200": {
+  "en_family": "Aya",
+  "zh_family": "綾"
+ },
+ "31300": {
+  "en_family": "Specter Princess",
+  "zh_family": "死靈公主"
+ },
+ "31400": {
+  "en_family": "Tomb Warden",
+  "zh_family": "守墓人"
+ },
+ "31700": {
+  "en_family": "Gyomei Himejima",
+  "zh_family": "Gyomei Himejima"
+ },
+ "31800": {
+  "en_family": "Tanjiro Kamado",
+  "zh_family": "Tanjiro Kamado"
+ },
+ "31900": {
+  "en_family": "Nezuko Kamado",
+  "zh_family": "Nezuko Kamado"
+ },
+ "32100": {
+  "en_family": "Inosuke Hashibira",
+  "zh_family": "嘴平伊之助"
+ },
+ "32200": {
+  "en_family": "Zenitsu Agatsuma",
+  "zh_family": "Zenitsu Agatsuma"
+ },
+ "32300": {
+  "en_family": "Beetle Guardian",
+  "zh_family": "甲蟲守護者"
+ },
+ "32400": {
+  "en_family": "Black Tortoise Champion",
+  "zh_family": "玄武鬥士"
+ },
+ "32500": {
+  "en_family": "Azure Dragon Swordsman",
+  "zh_family": "青龍劍士"
+ },
+ "32600": {
+  "en_family": "Vermilion Bird Dancer",
+  "zh_family": "朱雀舞女"
+ },
+ "32800": {
+  "en_family": "White Tiger Blade Master",
+  "zh_family": "白虎戰士"
+ },
+ "32900": {
+  "en_family": "Qilin Slasher",
+  "zh_family": "麒麟劍客"
+ },
+ "33000": {
+  "en_family": "Heihachi Mishima",
+  "zh_family": "Heihachi Mishima"
+ },
+ "33100": {
+  "en_family": "Jin Kazama",
+  "zh_family": "Jin Kazama"
+ },
+ "33200": {
+  "en_family": "Hwoarang",
+  "zh_family": "Hwoarang"
+ },
+ "33300": {
+  "en_family": "Paul Phoenix",
+  "zh_family": "Paul Phoenix"
+ },
+ "33400": {
+  "en_family": "Nina Williams",
+  "zh_family": "Nina Williams"
+ },
+ "33500": {
+  "en_family": "Daimon",
+  "zh_family": "戴蒙"
+ },
+ "33600": {
+  "en_family": "Kai",
+  "zh_family": "凱"
+ },
+ "33700": {
+  "en_family": "Taebaek",
+  "zh_family": "太白"
+ },
+ "33800": {
+  "en_family": "Duke",
+  "zh_family": "杜克"
+ },
+ "33900": {
+  "en_family": "Shasha",
+  "zh_family": "莎莎"
+ },
+ "34000": {
+  "en_family": "Arcane Weapon",
+  "zh_family": "魔導兵器"
+ },
+ "34100": {
+  "en_family": "Centaur Knight",
+  "zh_family": "半人馬騎士"
+ },
+ "34200": {
+  "en_family": "Justice",
+  "zh_family": "賈斯提斯"
+ },
+ "34300": {
+  "en_family": "Frodo",
+  "zh_family": "佛羅多"
+ },
+ "34400": {
+  "en_family": "Gandalf",
+  "zh_family": "甘道夫"
+ },
+ "34600": {
+  "en_family": "Aragorn",
+  "zh_family": "亞拉岡"
+ },
+ "34700": {
+  "en_family": "Legolas",
+  "zh_family": "勒苟拉斯"
+ },
+ "34800": {
+  "en_family": "Gollum",
+  "zh_family": "咕魯"
+ },
+ "34900": {
+  "en_family": "Silver Tail",
+  "zh_family": "銀色尾翼"
+ },
+ "35000": {
+  "en_family": "Old Wood",
+  "zh_family": "古木"
+ },
+ "35200": {
+  "en_family": "Night Fang",
+  "zh_family": "暗夜之牙"
+ },
+ "35300": {
+  "en_family": "Elder Horn",
+  "zh_family": "尊者之角"
+ },
+ "35400": {
+  "en_family": "Lob Ear",
+  "zh_family": "長耳獸"
+ },
+ "35500": {
+  "en_family": "Dr. Plasma",
+  "zh_family": "等離子博士"
+ },
+ "35600": {
+  "en_family": "Himmel",
+  "zh_family": "欣梅爾"
+ },
+ "35700": {
+  "en_family": "Frieren",
+  "zh_family": "芙莉蓮"
+ },
+ "35800": {
+  "en_family": "Fern",
+  "zh_family": "費倫"
+ },
+ "35900": {
+  "en_family": "Stark",
+  "zh_family": "修塔爾克"
+ },
+ "36000": {
+  "en_family": "Übel",
+  "zh_family": "尤蓓爾"
+ },
+ "36700": {
+  "en_family": "Cosmic Worm",
+  "zh_family": "宇宙魔蟲"
+ },
+ "1000100": {
+  "en_family": "Homunculus(Attack)",
+  "zh_family": "異變者(攻擊型)"
+ },
+ "1000200": {
+  "en_family": "Homunculus(Support)",
+  "zh_family": "異變者(輔助型)"
+ }
+}

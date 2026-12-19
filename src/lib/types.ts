@@ -26,7 +26,14 @@ export interface LeaderSkill {
 
 export interface Monster {
   id: number;
+  /** 顯示名稱：中文名 + 英文名（例如「水仙人 Woosa」）；由 store 載入時補上 */
   name: string;
+  /** 原始英文名稱（monsters.json 的 name；配對外部英文資料用） */
+  en?: string;
+  /** 中文名稱：屬性 + 家族名稱（例如「水仙人」） */
+  zh?: string;
+  /** SWARFARM family id（例如 18600） */
+  family?: number;
   el: number;
   nat: number;
   awk: number;

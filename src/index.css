@@ -763,7 +763,8 @@ p { margin: 0; }
 .mp-card:disabled { opacity: .35; cursor: not-allowed; }
 .mp-name {
   max-width: 100%; font-size: 11px; font-weight: 600; text-align: center; line-height: 1.25;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
 }
 .mp-meta { font-size: 9.5px; color: var(--muted); }
 .mp-ext {

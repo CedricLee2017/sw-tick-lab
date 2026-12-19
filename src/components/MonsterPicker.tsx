@@ -96,7 +96,7 @@ export function MonsterPickerModal({
         <input
           autoFocus
           className="input"
-          placeholder="搜尋魔靈名稱（英文，例如 Lushen）…"
+          placeholder="搜尋魔靈名稱（中文或英文，例如 水仙人 / Woosa）…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -184,7 +184,7 @@ export function MonsterPickerField({
   onChange,
   options,
   entries,
-  placeholder = "搜尋魔靈（英文名）…",
+  placeholder = "搜尋魔靈（中文或英文）…",
   title,
   label,
 }: {

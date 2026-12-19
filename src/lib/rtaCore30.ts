@@ -373,8 +373,11 @@ export function optimizeRtaCore30(
   if (requested.length > 0) {
     const byName = new Map<string, RtaCore30Candidate>();
     for (const c of candidates) {
-      const key = c.monster.name.trim().toLowerCase();
-      if (!byName.has(key)) byName.set(key, c);
+      // 可以用英文名（Lushen）、中文名（風小丑）或完整顯示名稱指定
+      for (const value of [c.monster.en, c.monster.zh, c.monster.name]) {
+        const key = value?.trim().toLowerCase();
+        if (key && !byName.has(key)) byName.set(key, c);
+      }
     }
     const out: RtaCore30Candidate[] = [];
     const seen = new Set<number>();
