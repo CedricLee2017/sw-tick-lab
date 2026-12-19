@@ -2378,6 +2378,35 @@ p { margin: 0; }
 .rta-wish-chain-table tbody td { font-size: 11.5px; }
 .rta-wish-chain-table tbody tr.rta-wish-chain-bad { background: rgba(239, 99, 99, .07); }
 
+/* 已儲存的配裝計算結果 */
+.rta-wish-saved {
+  border-top: 1px dashed var(--line-soft);
+  padding-top: 10px;
+  min-width: 0;
+}
+.rta-wish-saved-list { display: flex; flex-direction: column; gap: 5px; }
+.rta-wish-saved-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: rgba(11, 17, 32, .3);
+}
+.rta-wish-saved-item.viewing {
+  border-color: rgba(242, 198, 92, .5);
+  background: rgba(242, 198, 92, .07);
+}
+.rta-wish-saved-time {
+  font-size: 11.5px;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .rta-new-card-on {
   border-color: var(--gold);
   background: rgba(242, 198, 92, .1);

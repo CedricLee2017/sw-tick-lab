@@ -6,12 +6,15 @@ import {
   ChevronDown,
   ChevronUp,
   Crown,
+  Eye,
   GripVertical,
+  History,
   ListOrdered,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Sparkles,
   Swords,
@@ -79,9 +82,13 @@ import {
   type RtaCore30StatKey,
 } from "../lib/rtaCore30";
 import {
+  RTA_WISH_SAVED_PLANS_MAX,
   RTA_WISH_STAT_KEYS,
   RTA_WISH_STAT_LABEL,
+  cleanRtaUnitWish,
+  cleanRtaWishSavedPlans,
   createEmptyRtaWishSpeedChain,
+  createRtaWishSavedPlanId,
   planRtaWishes,
   rtaWishHasRequirements,
   rtaWishIsActive,
@@ -92,6 +99,7 @@ import {
   type RtaWishMiss,
   type RtaWishPlanOptions,
   type RtaWishPlanResult,
+  type RtaWishSavedPlan,
   type RtaWishSpeedChainConfig,
   type RtaWishStatus,
   type RtaWishUnitResult,
@@ -135,6 +143,13 @@ function wishMissText(miss: RtaWishMiss): string {
   }
   if (miss.type === "sub") return `缺少必備副屬性：${RTA_WISH_STAT_LABEL[miss.key]}`;
   return miss.detail;
+}
+
+function formatSavedPlanTime(ms: number): string {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function wishConditionTitle(wish: RtaUnitWish): string {
@@ -737,6 +752,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   /** 點魔靈圖示後的視窗分頁：配裝條件 or 目前 RTA 配置 */
   const [wishTab, setWishTab] = useState<"wish" | "current">("wish");
   const [wishPlan, setWishPlan] = useState<RtaWishPlanResult | null>(null);
+  /** 目前顯示的 wishPlan 是從已儲存結果打開的（null = 剛計算完的最新結果） */
+  const [wishViewedSavedId, setWishViewedSavedId] = useState<string | null>(null);
   const [wishError, setWishError] = useState<string | null>(null);
   const [wishRunning, setWishRunning] = useState(false);
   /** 結果表點開的符文視窗（unit id） */
@@ -770,6 +787,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     setCore30Backup(null);
     setCore30LoadoutBackup([]);
     setWishPlan(null);
+    setWishViewedSavedId(null);
     setWishError(null);
     setWishRuneUnitId(null);
     setWishRunning(false);
@@ -1350,6 +1368,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const wishes = deck.wishes ?? {};
   /** 目前常用魔靈池中「啟用且有設定條件」的數量（給計算按鈕顯示） */
   const configuredWishCount = poolRows.filter((row) => rtaWishIsActive(wishes[row.unit.id])).length;
+  /** 這個 RTA Deck 已儲存的計算結果（最新在前） */
+  const savedWishPlans = deck.wishSavedPlans ?? [];
+  /** 目前畫面顯示的是哪一筆已儲存結果（null = 剛算完的最新結果） */
+  const viewedSavedWishPlan =
+    wishViewedSavedId != null ? savedWishPlans.find((p) => p.id === wishViewedSavedId) ?? null : null;
+  /** 結果表格／看符文視窗顯示的配裝條件：已儲存結果用當時的快照，新計算用目前設定 */
+  const viewedWishes = viewedSavedWishPlan ? viewedSavedWishPlan.wishes : wishes;
 
   // ── 速度鏈條件（戰鬥速度；計入速度隊長與建築）──
   const wishChainCfg: RtaWishSpeedChainConfig = deck.wishSpeedChain ?? createEmptyRtaWishSpeedChain();
@@ -1627,6 +1652,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const unit = unitOf(unitId);
     update((prev) => ({ ...prev, wishes: { ...(prev.wishes ?? {}), [unitId]: cleaned } }));
     setWishPlan(null);
+    setWishViewedSavedId(null);
     setWishError(null);
     setDetailUnitId(null);
     notify(`已儲存 ${unit ? unitLabel(unit) : "魔靈"} 的配裝條件；按卡片上的「計算」一起檢查所有已設定魔靈`);
@@ -1642,6 +1668,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       label,
     );
     setWishPlan(null);
+    setWishViewedSavedId(null);
     setWishError(null);
   };
 
@@ -1682,6 +1709,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       return { ...prev, wishes: next };
     });
     setWishPlan(null);
+    setWishViewedSavedId(null);
     setWishError(null);
     notify("已清除這隻魔靈的配裝條件");
   };
@@ -1793,6 +1821,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           speedChain ? { speedChain } : {},
         );
         setWishPlan(result);
+        setWishViewedSavedId(null);
         notify(
           `已計算 ${result.configuredCount} 隻：達成 ${result.okCount}、部分 ${result.partialCount}、做不到 ${result.impossibleCount}`,
         );
@@ -1802,6 +1831,67 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         setWishRunning(false);
       }
     }, 30);
+  };
+
+  /** 把目前算完的結果（含當時的配裝條件、速度鏈與每隻符文）存進這個 RTA Deck；本機與雲端同步都會保存 */
+  const saveWishPlanResult = () => {
+    if (!wishPlan || viewedSavedWishPlan) return;
+    const snapshotWishes: Record<number, RtaUnitWish> = {};
+    for (const unit of wishPlan.units) {
+      const wish = cleanRtaUnitWish(wishes[unit.unitId]);
+      if (wish) snapshotWishes[unit.unitId] = wish;
+    }
+    const id = createRtaWishSavedPlanId();
+    const savedAt = Date.now();
+    const snapshot = cleanRtaWishSavedPlans([
+      { id, savedAt, wishes: snapshotWishes, result: wishPlan },
+    ])[0];
+    if (!snapshot) {
+      setWishError("儲存結果失敗：這筆計算結果的資料不完整，請重新按「計算」後再儲存。");
+      return;
+    }
+    update(
+      (prev) => ({
+        ...prev,
+        wishSavedPlans: [
+          snapshot,
+          ...(prev.wishSavedPlans ?? []).filter((p) => p.id !== snapshot.id),
+        ].slice(0, RTA_WISH_SAVED_PLANS_MAX),
+      }),
+      "儲存配裝計算結果",
+    );
+    setWishPlan(snapshot.result);
+    setWishViewedSavedId(snapshot.id);
+    setWishError(null);
+    notify(
+      `已儲存計算結果（${snapshot.result.okCount} 達成、${snapshot.result.partialCount} 部分、${snapshot.result.impossibleCount} 做不到）；可在「已儲存的結果」再打開查看`,
+    );
+  };
+
+  /** 打開之前儲存的計算結果（唯讀快照，不會改動目前的條件） */
+  const viewSavedWishPlan = (saved: RtaWishSavedPlan) => {
+    setWishPlan(saved.result);
+    setWishViewedSavedId(saved.id);
+    setWishError(null);
+    setWishRuneUnitId(null);
+    notify(`已打開儲存的計算結果（${formatSavedPlanTime(saved.savedAt)}）`);
+  };
+
+  /** 刪除一筆已儲存的計算結果（可按復原還原） */
+  const deleteSavedWishPlan = (id: string) => {
+    update(
+      (prev) => ({
+        ...prev,
+        wishSavedPlans: (prev.wishSavedPlans ?? []).filter((p) => p.id !== id),
+      }),
+      "刪除已儲存的計算結果",
+    );
+    if (wishViewedSavedId === id) {
+      setWishPlan(null);
+      setWishViewedSavedId(null);
+      setWishRuneUnitId(null);
+    }
+    notify("已刪除儲存的計算結果（可按「復原」還原）");
   };
 
   const core30Signed = (value: number) => {
@@ -2567,7 +2657,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             )}
           </div>
 
-          {(wishError || wishPlan || configuredWishCount > 0) && (
+          {(wishError || wishPlan || configuredWishCount > 0 || savedWishPlans.length > 0) && (
             <div className="rta-wish-results col" style={{ gap: 8, marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
               {wishError && (
                 <div className="rta-deck-error">
@@ -2583,11 +2673,12 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     <div>
                       <div className="card-title" style={{ fontSize: 13 }}>
                         <Sparkles size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
-                        配裝條件計算結果
+                        {viewedSavedWishPlan ? "已儲存的計算結果" : "配裝條件計算結果"}
                       </div>
                       <div className="tiny dim" style={{ lineHeight: 1.6 }}>
-                        先逐隻單獨測試，再同時分配不重複的符文；「部分達成」代表被其他魔靈搶走符文或條件太緊而差一點，
-                        「做不到」代表目前符文池找不到符合的組合（可放寬條件再算一次）。
+                        {viewedSavedWishPlan
+                          ? `這是 ${formatSavedPlanTime(viewedSavedWishPlan.savedAt)} 儲存的唯讀快照（含當時的配裝條件、速度鏈與每隻符文）；按上方「計算」可重新計算最新結果，或按「關閉結果」回到目前狀態。`
+                          : "先逐隻單獨測試，再同時分配不重複的符文；「部分達成」代表被其他魔靈搶走符文或條件太緊而差一點，做不到代表目前符文池找不到符合的組合（可放寬條件再算一次）。計算完按「儲存結果」可保留這份結果，之後再打開查看。"}
                       </div>
                     </div>
                     <div className="row wrap" style={{ gap: 6 }}>
@@ -2597,16 +2688,32 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       {wishPlan.impossibleCount > 0 && <span className="chip red">✕ 做不到 {wishPlan.impossibleCount}</span>}
                       <span className="chip muted">符文池 {wishPlan.poolSize} 顆</span>
                       <span className="chip muted">耗時 {wishPlan.elapsedMs} ms</span>
+                      {viewedSavedWishPlan ? (
+                        <span className="chip gold" title={`儲存時間 ${formatSavedPlanTime(viewedSavedWishPlan.savedAt)}`}>
+                          <History size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+                          已儲存 · {formatSavedPlanTime(viewedSavedWishPlan.savedAt)}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={saveWishPlanResult}
+                          title={`把這次計算結果存在這個 RTA Deck，之後可打開查看（最多保留 ${RTA_WISH_SAVED_PLANS_MAX} 筆；本機與雲端同步）`}
+                        >
+                          <Save size={12} /> 儲存結果
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
                         onClick={() => {
                           setWishPlan(null);
+                          setWishViewedSavedId(null);
                           setWishRuneUnitId(null);
                         }}
-                        title="清除這次計算結果（不會刪除配裝條件）"
+                        title={viewedSavedWishPlan ? "關閉顯示的已儲存結果（不會刪除儲存資料）" : "清除這次計算結果（不會刪除配裝條件）"}
                       >
-                        清除結果
+                        {viewedSavedWishPlan ? "關閉結果" : "清除結果"}
                       </button>
                     </div>
                   </div>
@@ -2723,7 +2830,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       </thead>
                       <tbody>
                         {wishPlan.units.map((unit) => {
-                          const wish = wishes[unit.unitId];
+                          const wish = viewedWishes[unit.unitId];
                           const chipClass = unit.status === "ok" ? "green" : unit.status === "partial" ? "gold" : "red";
                           const missText = unit.misses.map(wishMissText).join("；");
                           return (
@@ -2792,6 +2899,60 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     已設定 <b className="gold">{configuredWishCount}</b> 隻魔靈的配裝條件；按上方「計算」就會檢查全部條件是否配得出來。
                   </div>
                 )
+              )}
+              {savedWishPlans.length > 0 && (
+                <div className="rta-wish-saved col" style={{ gap: 6 }}>
+                  <div className="row between wrap" style={{ gap: 6 }}>
+                    <div className="card-title" style={{ fontSize: 12.5 }}>
+                      <History size={12} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+                      已儲存的結果（{savedWishPlans.length}）
+                    </div>
+                    <span className="tiny dim">
+                      存在這個 RTA Deck 的本機與雲端備份，之後重新整理或換裝置同步後仍可按「查看」打開；最多保留 {RTA_WISH_SAVED_PLANS_MAX} 筆。
+                    </span>
+                  </div>
+                  <div className="rta-wish-saved-list">
+                    {savedWishPlans.map((saved) => {
+                      const r = saved.result;
+                      const viewing = viewedSavedWishPlan?.id === saved.id && wishPlan != null;
+                      return (
+                        <div key={saved.id} className={`rta-wish-saved-item ${viewing ? "viewing" : ""}`}>
+                          <div className="row wrap" style={{ gap: 5, flex: "1 1 auto", minWidth: 0 }}>
+                            <span className="mono rta-wish-saved-time">{formatSavedPlanTime(saved.savedAt)}</span>
+                            <span className="chip muted">設定 {r.configuredCount} 隻</span>
+                            <span className="chip green">✓ 達成 {r.okCount}</span>
+                            {r.partialCount > 0 && <span className="chip gold">⚠ 部分 {r.partialCount}</span>}
+                            {r.impossibleCount > 0 && <span className="chip red">✕ 做不到 {r.impossibleCount}</span>}
+                            {r.speedChain && (
+                              <span className={`chip ${r.speedChain.ok ? "green" : "gold"}`}>
+                                {r.speedChain.ok ? "速度鏈 ✓" : "速度鏈 ⚠"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="row" style={{ gap: 4, flex: "none" }}>
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${viewing ? "btn-ghost" : "btn-primary"}`}
+                              disabled={viewing}
+                              onClick={() => viewSavedWishPlan(saved)}
+                              title={viewing ? "目前正在查看這筆結果" : "打開這筆已儲存的結果（唯讀快照，不會改動目前條件）"}
+                            >
+                              <Eye size={11} /> {viewing ? "查看中" : "查看"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => deleteSavedWishPlan(saved.id)}
+                              title="刪除這筆已儲存的結果（可按「復原」還原）"
+                            >
+                              <Trash2 size={11} /> 刪除
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -3760,8 +3921,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                 ⚠ {wishResultUnit.misses.map(wishMissText).join("；")}
               </span>
             )}
-            {wishes[wishResultUnit.unitId] && (
-              <span className="chip muted">條件：{rtaWishSetSummary(wishes[wishResultUnit.unitId])} · {rtaWishMainSummary(wishes[wishResultUnit.unitId])}</span>
+            {viewedWishes[wishResultUnit.unitId] && (
+              <span className="chip muted">條件：{rtaWishSetSummary(viewedWishes[wishResultUnit.unitId])} · {rtaWishMainSummary(viewedWishes[wishResultUnit.unitId])}</span>
             )}
             {wishResultUnit.stats && (
               <>

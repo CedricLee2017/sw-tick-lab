@@ -132,7 +132,8 @@ function isPristineEntry(entry: RtaDeckEntry): boolean {
     deck.pool.length === 0 &&
     deck.slots.length === 0 &&
     Object.keys(deck.wishes ?? {}).length === 0 &&
-    Object.keys(deck.results ?? {}).length === 0
+    Object.keys(deck.results ?? {}).length === 0 &&
+    (deck.wishSavedPlans?.length ?? 0) === 0
   );
 }
 

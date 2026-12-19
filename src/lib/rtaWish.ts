@@ -194,10 +194,37 @@ export interface RtaWishPlanResult {
   speedChain?: RtaWishSpeedChainResult;
 }
 
+/** 已儲存的計算結果快照（可之後再打開查看；跟著 RTA Deck 一起本機與雲端保存）。 */
+export interface RtaWishSavedPlan {
+  id: string;
+  savedAt: number;
+  /** 計算當時這批魔靈的配裝條件快照（unitId → 條件），用來重現條件欄 */
+  wishes: Record<number, RtaUnitWish>;
+  result: RtaWishPlanResult;
+}
+
+/** 每個 RTA Deck 最多保留幾筆已儲存結果（最新在前） */
+export const RTA_WISH_SAVED_PLANS_MAX = 8;
+
+export function createRtaWishSavedPlanId(): string {
+  return `wish_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 const clampInt = (value: unknown, min: number, max: number): number => {
   const n = Number(value);
   if (!Number.isFinite(n)) return min;
   return Math.max(min, Math.min(max, Math.round(n)));
+};
+
+const finiteOr = (value: unknown, fallback: number): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const finiteOrNull = (value: unknown): number | null => {
+  if (value == null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 };
 
 /** 建立預設的空白速度鏈設定（預設不啟用；差距 0–2；最後一隻以面板速度為準）。 */
@@ -292,6 +319,168 @@ export function cleanRtaUnitWish(raw: unknown): RtaUnitWish | null {
     subWeights,
     min,
   };
+}
+
+const WISH_STAT_KEY_SET = new Set<string>(RTA_WISH_STAT_KEYS);
+
+function cleanWishSavedStats(raw: unknown): RtaPanelStats | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const out = {} as RtaPanelStats;
+  for (const key of RTA_WISH_STAT_KEYS) {
+    const n = Number(r[key]);
+    if (!Number.isFinite(n)) return null;
+    out[key] = n;
+  }
+  return out;
+}
+
+function cleanWishSavedMiss(raw: unknown): RtaWishMiss | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.type === "min") {
+    const key = String(r.key);
+    if (!WISH_STAT_KEY_SET.has(key)) return null;
+    return {
+      type: "min",
+      key: key as keyof RtaPanelStats,
+      required: finiteOr(r.required, 0),
+      actual: finiteOr(r.actual, 0),
+    };
+  }
+  if (r.type === "sub") {
+    const key = String(r.key);
+    if (!WISH_STAT_KEY_SET.has(key)) return null;
+    return { type: "sub", key: key as keyof RtaPanelStats };
+  }
+  if (r.type === "layout" || r.type === "chain") {
+    return { type: r.type, detail: String(r.detail ?? "").slice(0, 500) };
+  }
+  return null;
+}
+
+function cleanWishSavedUnit(raw: unknown): RtaWishUnitResult | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const unitId = Math.round(finiteOr(r.unitId, 0));
+  if (unitId === 0) return null;
+  const status =
+    r.status === "ok" || r.status === "partial" || r.status === "impossible" ? r.status : "impossible";
+  const runeIds = (Array.isArray(r.runeIds) ? r.runeIds : [])
+    .map((v) => Math.round(Number(v)))
+    .filter((v) => Number.isInteger(v) && v > 0)
+    .slice(0, 6);
+  const misses = (Array.isArray(r.misses) ? r.misses : [])
+    .map(cleanWishSavedMiss)
+    .filter((m): m is RtaWishMiss => !!m)
+    .slice(0, 50);
+  return {
+    unitId,
+    master: Math.round(finiteOr(r.master, 0)),
+    name: String(r.name ?? "").slice(0, 80),
+    status,
+    standaloneOk: r.standaloneOk === true,
+    runeIds,
+    stats: cleanWishSavedStats(r.stats),
+    misses,
+    softScore: finiteOr(r.softScore, 0),
+    relativeScore: finiteOr(r.relativeScore, 0),
+  };
+}
+
+function cleanWishSavedSpeedChain(raw: unknown): RtaWishSpeedChainResult | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const rows: RtaWishSpeedChainRow[] = [];
+  if (Array.isArray(r.rows)) {
+    for (const item of r.rows) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const unitId = Math.round(finiteOr(row.unitId, 0));
+      if (unitId === 0) continue;
+      rows.push({
+        unitId,
+        name: String(row.name ?? "").slice(0, 80),
+        battleSpd: finiteOrNull(row.battleSpd),
+        panelSpd: finiteOrNull(row.panelSpd),
+        bonus: Math.round(finiteOr(row.bonus, 0)),
+        gapToNext: finiteOrNull(row.gapToNext),
+        gapOk: row.gapOk === true,
+      });
+    }
+  }
+  const gapMin = clampInt(r.gapMin, 0, 10);
+  const gapMax = Math.max(gapMin, clampInt(r.gapMax, 0, 10));
+  return {
+    enabled: r.enabled !== false,
+    ok: r.ok === true,
+    gapMin,
+    gapMax,
+    lastPanelMin: clampInt(r.lastPanelMin, 0, 100_000),
+    lastBattleMin: clampInt(r.lastBattleMin, 0, 100_000),
+    misses: (Array.isArray(r.misses) ? r.misses : []).map((m) => String(m)).slice(0, 100),
+    rows,
+  };
+}
+
+function cleanWishSavedResult(raw: unknown): RtaWishPlanResult | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.units)) return null;
+  const units = r.units
+    .map(cleanWishSavedUnit)
+    .filter((u): u is RtaWishUnitResult => !!u);
+  if (units.length === 0) return null;
+  const okCount = units.filter((u) => u.status === "ok").length;
+  const partialCount = units.filter((u) => u.status === "partial").length;
+  const impossibleCount = units.filter((u) => u.status === "impossible").length;
+  const speedChain = cleanWishSavedSpeedChain(r.speedChain);
+  return {
+    units,
+    configuredCount: units.length,
+    okCount,
+    partialCount,
+    impossibleCount,
+    allOk: okCount === units.length,
+    poolSize: clampInt(r.poolSize, 0, 1_000_000),
+    elapsedMs: clampInt(r.elapsedMs, 0, 3_600_000),
+    warnings: (Array.isArray(r.warnings) ? r.warnings : []).map((w) => String(w)).slice(0, 50),
+    ...(speedChain && speedChain.rows.length > 0 ? { speedChain } : {}),
+  };
+}
+
+function cleanRtaWishSavedPlan(raw: unknown): RtaWishSavedPlan | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const result = cleanWishSavedResult(r.result);
+  if (!result) return null;
+  const wishes: Record<number, RtaUnitWish> = {};
+  if (r.wishes && typeof r.wishes === "object") {
+    for (const [key, value] of Object.entries(r.wishes as Record<string, unknown>)) {
+      const uid = Number(key);
+      if (!Number.isInteger(uid) || uid === 0) continue;
+      const wish = cleanRtaUnitWish(value);
+      if (wish) wishes[uid] = wish;
+    }
+  }
+  const id = typeof r.id === "string" && r.id ? r.id.slice(0, 80) : createRtaWishSavedPlanId();
+  const savedAt = Math.round(finiteOr(r.savedAt, 0)) || Date.now();
+  return { id, savedAt, wishes, result };
+}
+
+/** 清理從本機／雲端讀到的已儲存計算結果（壞資料丟棄，最多保留最新 8 筆）。 */
+export function cleanRtaWishSavedPlans(raw: unknown): RtaWishSavedPlan[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: RtaWishSavedPlan[] = [];
+  for (const item of raw) {
+    const plan = cleanRtaWishSavedPlan(item);
+    if (!plan || seen.has(plan.id)) continue;
+    seen.add(plan.id);
+    out.push(plan);
+  }
+  out.sort((a, b) => b.savedAt - a.savedAt);
+  return out.slice(0, RTA_WISH_SAVED_PLANS_MAX);
 }
 
 /** 這隻的設定是否有任何條件（套裝／主屬性／副屬性權重／面板下限）。 */

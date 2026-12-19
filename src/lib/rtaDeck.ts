@@ -9,7 +9,15 @@ import { normalizeFocus } from "./optimizer";
 import { roleSetup } from "./teamRoles";
 import type { TeamRole } from "./teamOptimizer";
 import type { FocusEntry, Stats } from "./types";
-import { cleanRtaUnitWish, cleanRtaWishSpeedChain, createEmptyRtaWishSpeedChain, type RtaUnitWish, type RtaWishSpeedChainConfig } from "./rtaWish";
+import {
+  cleanRtaUnitWish,
+  cleanRtaWishSavedPlans,
+  cleanRtaWishSpeedChain,
+  createEmptyRtaWishSpeedChain,
+  type RtaUnitWish,
+  type RtaWishSavedPlan,
+  type RtaWishSpeedChainConfig,
+} from "./rtaWish";
 
 export const RTA_DECK_VERSION = 1;
 export const RTA_POOL_MAX = 80;
@@ -119,6 +127,8 @@ export interface RtaDeckState {
   wishes: Record<number, RtaUnitWish>;
   /** 速度鏈條件：順序、相鄰戰鬥速度差、最後一隻速度下限（「計算」使用） */
   wishSpeedChain: RtaWishSpeedChainConfig;
+  /** 已儲存的配裝條件計算結果（可用「查看」打開舊結果；最新在前，最多 8 筆） */
+  wishSavedPlans: RtaWishSavedPlan[];
   updatedAt: number;
 }
 
@@ -170,6 +180,7 @@ export function createEmptyDeck(): RtaDeckState {
     results: {},
     wishes: {},
     wishSpeedChain: createEmptyRtaWishSpeedChain(),
+    wishSavedPlans: [],
     updatedAt: Date.now(),
   };
 }
@@ -366,6 +377,7 @@ export function normalizeRtaDeckState(rawInput: unknown): RtaDeckState {
       results,
       wishes,
       wishSpeedChain: cleanRtaWishSpeedChain(raw.wishSpeedChain),
+      wishSavedPlans: cleanRtaWishSavedPlans(raw.wishSavedPlans),
       updatedAt: Number(raw.updatedAt) || Date.now(),
     };
   } catch {

@@ -70,6 +70,7 @@ const {
   core30FourSetOf, findRtaCore30Candidates, optimizeRtaCore30,
   cleanRtaUnitWish, createEmptyRtaWish, rtaWishHasRequirements, rtaWishIsActive, rtaWishSetSummary,
   cleanRtaWishSpeedChain, createEmptyRtaWishSpeedChain,
+  cleanRtaWishSavedPlans, createRtaWishSavedPlanId, RTA_WISH_SAVED_PLANS_MAX,
   planRtaWishes,
   loadRtaDeckLibrary, saveRtaDeckLibrary, sanitizeRtaDeckName, newRtaDeckId, activeRtaDeckEntry,
   RTA_DECK_LIBRARY_SUFFIX, mergeRtaDeckLibraries, parseRtaDeckLibrary,
@@ -4884,6 +4885,108 @@ check("rtaWish: 速度鏈 1–2 嚴格遞減、計入隊長／建築加成與最
   assert.ok(lastUnit.misses.some((m) => m.type === "chain" && m.detail.includes("低於下限 121")));
   assert.equal(lastUnit.status, "partial");
   assert.equal(tight.speedChain.rows[2].panelSpd, 120, "拉高下限時仍保留最接近的合法差距配法");
+});
+
+check("rtaWish: 已儲存計算結果的清理、快照保存、上限與 Deck 同步", () => {
+  const monster = wishMonster(4, "SavedA", 100);
+  const runes = [...wishRuneSet(4001, 13, { 1: [[8, 5]] }), ...wishRuneSet(4011, 15, { 1: [[8, 5]] })];
+  const account = {
+    runes,
+    artifacts: [],
+    units: [{ id: 9401, master: 4, stars: 6, level: 40, runes: [], artifacts: [], locked: false }],
+    rta: { loadouts: {}, favorites: [9401] },
+  };
+  const monsters = new Map([[4, monster]]);
+  const wish = { ...createEmptyRtaWish(), set4: 13, set2: 15, min: { spd: 147 } };
+  const result = planRtaWishes(account, monsters, [9401], { 9401: wish });
+  assert.equal(result.allOk, true);
+  assert.ok(createRtaWishSavedPlanId().startsWith("wish_"));
+  assert.equal(cleanRtaWishSavedPlans(null).length, 0);
+  assert.equal(cleanRtaWishSavedPlans("bad").length, 0);
+  assert.equal(cleanRtaWishSavedPlans([{ result: { units: [] } }, { result: null }, 42]).length, 0, "壞資料或沒有單位要丟棄");
+
+  const now = 1_000_000;
+  const saved = cleanRtaWishSavedPlans([
+    { id: "old", savedAt: now, wishes: { 9401: wish }, result },
+    { id: "bad", savedAt: now + 1, result: { units: [] } },
+    { id: "new", savedAt: now + 5000, wishes: { 9401: wish }, result: { ...result, poolSize: 999 } },
+    { id: "new", savedAt: now + 6000, wishes: {}, result },
+  ]);
+  assert.deepEqual(saved.map((p) => p.id), ["new", "old"], "依儲存時間新到舊、id 去重、丟掉壞資料");
+  assert.equal(saved[0].savedAt, now + 5000);
+  assert.equal(saved[0].result.poolSize, 999);
+  assert.equal(saved[0].result.units[0].unitId, 9401);
+  assert.equal(saved[0].result.units[0].runeIds.length, 6);
+  assert.ok(saved[0].result.units[0].stats.spd >= 147);
+  assert.equal(saved[0].result.units[0].status, "ok");
+  assert.equal(saved[0].result.okCount, 1);
+  assert.equal(saved[0].wishes[9401].set4, 13, "條件快照要保留");
+  assert.equal(saved[1].result.speedChain, undefined, "沒有速度鏈時不憑空產生");
+
+  // 超過上限只留最新 8 筆
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, savedAt: now + i * 1000, wishes: {}, result }));
+  const capped = cleanRtaWishSavedPlans(many);
+  assert.equal(capped.length, RTA_WISH_SAVED_PLANS_MAX);
+  assert.equal(capped[0].id, "p11");
+  assert.equal(capped[capped.length - 1].id, "p4");
+
+  // 速度鏈結果也要一起保存
+  const chained = planRtaWishes(account, monsters, [9401], { 9401: wish }, {
+    speedChain: { order: [9401], gapMin: 1, gapMax: 2, lastPanelMin: 145, battleBonus: { 9401: 20 } },
+  });
+  assert.equal(chained.speedChain.ok, true);
+  const savedChain = cleanRtaWishSavedPlans([{ id: "c1", savedAt: now, wishes: { 9401: wish }, result: chained }])[0];
+  assert.equal(savedChain.result.speedChain.ok, true);
+  assert.equal(savedChain.result.speedChain.lastPanelMin, 145);
+  assert.equal(savedChain.result.speedChain.lastBattleMin, 165);
+  assert.equal(savedChain.result.speedChain.rows[0].bonus, 20);
+  assert.equal(savedChain.result.speedChain.rows[0].battleSpd, savedChain.result.speedChain.rows[0].panelSpd + 20);
+  assert.equal(savedChain.result.speedChain.rows[0].gapToNext, null);
+
+  // 存到 deck：正規化、舊存檔補空陣列、removePoolUnits 不刪已儲存結果、雲端合併保留
+  const deck = engine.createEmptyDeck();
+  assert.deepEqual(deck.wishSavedPlans, []);
+  const deckSaved = engine.normalizeRtaDeckState({ ...deck, pool: [9401], wishSavedPlans: saved });
+  assert.deepEqual(deckSaved.wishSavedPlans.map((p) => p.id), ["new", "old"]);
+  assert.equal(engine.normalizeRtaDeckState({ ...deck }).wishSavedPlans.length, 0, "舊存檔沒有已儲存結果時補空陣列");
+  const afterRemove = engine.removePoolUnits(deckSaved, [9401]);
+  assert.equal(afterRemove.pool.length, 0);
+  assert.deepEqual(afterRemove.wishSavedPlans.map((p) => p.id), ["new", "old"], "移除常用魔靈不會刪掉已儲存結果");
+
+  const local = {
+    version: 1,
+    activeId: "d1",
+    decks: [{ id: "d1", name: "Deck", deck: { ...deck, wishSavedPlans: saved.slice(0, 1) }, createdAt: 1, updatedAt: 100 }],
+  };
+  const remote = {
+    version: 1,
+    activeId: "d1",
+    decks: [{ id: "d1", name: "Deck", deck: { ...deck, wishSavedPlans: saved }, createdAt: 1, updatedAt: 200 }],
+  };
+  // 本機不是全新空白（有已儲存結果），同一個 Deck 要用 updatedAt 較新的遠端
+  const merged = mergeRtaDeckLibraries(local, remote);
+  assert.equal(merged.decks[0].updatedAt, 200);
+  assert.equal(merged.decks[0].deck.wishSavedPlans.length, 2);
+  // 只有已儲存結果的 Deck 不可被當成全新空白清單而被遠端覆蓋
+  const onlySaved = {
+    version: 1,
+    activeId: "d1",
+    decks: [
+      {
+        id: "d1",
+        name: engine.RTA_DECK_DEFAULT_NAME,
+        deck: { ...engine.createEmptyDeck(), wishSavedPlans: saved.slice(0, 1) },
+        createdAt: 1,
+        updatedAt: 300,
+      },
+    ],
+  };
+  const keep = mergeRtaDeckLibraries(onlySaved, {
+    version: 1,
+    activeId: "d2",
+    decks: [{ id: "d2", name: "Other", deck: engine.createEmptyDeck(), createdAt: 1, updatedAt: 50 }],
+  });
+  assert.ok(keep.decks.some((d) => d.id === "d1"), "有已儲存結果的 Deck 要保留");
 });
 
 check("rtaDecks: 多個 RTA Deck 儲存、切換與舊版遷移", () => {
