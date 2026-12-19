@@ -4722,7 +4722,15 @@ function wishSpeedRuneSet(startId, spdMain) {
 
 check("rtaWish: 速度鏈設定清理與預設值", () => {
   const empty = createEmptyRtaWishSpeedChain();
-  assert.deepEqual(empty, { enabled: false, gapMin: 0, gapMax: 2, anchorMode: "panel", anchorValue: 0, order: [] });
+  assert.deepEqual(empty, {
+    enabled: false,
+    gapMin: 0,
+    gapMax: 2,
+    anchorMode: "panel",
+    anchorValue: 0,
+    order: [],
+    unitLimits: {},
+  });
   assert.deepEqual(cleanRtaWishSpeedChain(null), empty);
   const cleaned = cleanRtaWishSpeedChain({
     enabled: true,
@@ -4731,6 +4739,14 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
     anchorMode: "weird",
     anchorValue: -5,
     order: [3, "3", 0, "x", 5],
+    unitLimits: {
+      3: { min: 200, max: 0 },
+      0: { min: 100, max: 200 },
+      x: { min: 100, max: 200 },
+      5: { min: 0, max: 0 },
+      7: { min: -1, max: "300.4" },
+      8: "bad",
+    },
   });
   assert.equal(cleaned.enabled, true);
   assert.equal(cleaned.gapMin, 1, "gapMin 限制在 0–1");
@@ -4738,6 +4754,7 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
   assert.equal(cleaned.anchorMode, "panel");
   assert.equal(cleaned.anchorValue, 0);
   assert.deepEqual(cleaned.order, [3, 5], "順序去重、濾掉無效值");
+  assert.deepEqual(cleaned.unitLimits, { 3: { min: 200, max: 0 }, 7: { min: 0, max: 300 } }, "只留有效的個別速度限制");
   const bonus = cleanRtaWishSpeedChain({ anchorMode: "bonus", anchorValue: 170.4, gapMin: 1, gapMax: 1 });
   assert.equal(bonus.anchorMode, "bonus");
   assert.equal(bonus.anchorValue, 170);
@@ -4751,14 +4768,25 @@ check("rtaWish: 速度鏈設定清理與預設值", () => {
   const norm = engine.normalizeRtaDeckState({
     ...deck,
     pool: [11, 22, 33],
-    wishSpeedChain: { enabled: true, gapMin: 1, gapMax: 2, anchorMode: "bonus", anchorValue: 170, order: [11, 22, 33] },
+    wishSpeedChain: {
+      enabled: true,
+      gapMin: 1,
+      gapMax: 2,
+      anchorMode: "bonus",
+      anchorValue: 170,
+      order: [11, 22, 33],
+      unitLimits: { 11: { min: 180, max: 0 }, 22: { min: 0, max: 220 }, 33: { min: 0, max: 0 } },
+    },
   });
   assert.equal(norm.wishSpeedChain.enabled, true);
   assert.equal(norm.wishSpeedChain.anchorMode, "bonus");
   assert.equal(norm.wishSpeedChain.anchorValue, 170);
   assert.deepEqual(norm.wishSpeedChain.order, [11, 22, 33]);
+  assert.deepEqual(norm.wishSpeedChain.unitLimits, { 11: { min: 180, max: 0 }, 22: { min: 0, max: 220 } });
   assert.equal(engine.normalizeRtaDeckState({ ...deck }).wishSpeedChain.enabled, false, "舊存檔沒有速度鏈時補預設值");
-  assert.deepEqual(engine.removePoolUnits(norm, [22]).wishSpeedChain.order, [11, 33]);
+  const removed = engine.removePoolUnits(norm, [22]);
+  assert.deepEqual(removed.wishSpeedChain.order, [11, 33]);
+  assert.deepEqual(removed.wishSpeedChain.unitLimits, { 11: { min: 180, max: 0 } }, "移除魔靈時順便清掉牠的個別速度限制");
 });
 
 check("rtaWish: 速度鏈 0–2 可同速、1–2 不可同速並回報違規", () => {
@@ -4887,6 +4915,82 @@ check("rtaWish: 速度鏈 1–2 嚴格遞減、計入隊長／建築加成與最
   assert.equal(tight.speedChain.rows[2].panelSpd, 120, "拉高下限時仍保留最接近的合法差距配法");
 });
 
+check("rtaWish: 速度鏈特定魔靈面板速度下限／上限（指定中間魔靈）", () => {
+  // 三隻基礎速度 100；符文面板 142／131／120；加成 +10／+20／+30
+  // → 唯一符合相鄰差距 1–2 的配法：戰鬥速度 152／151／150，面板 142／131／120。
+  const monsters = new Map([
+    [1, wishMonster(1, "MidA", 100)],
+    [2, wishMonster(2, "MidB", 100)],
+    [3, wishMonster(3, "MidC", 100)],
+  ]);
+  const runes = [
+    ...wishSpeedRuneSet(3501, 42),
+    ...wishSpeedRuneSet(3511, 31),
+    ...wishSpeedRuneSet(3521, 20),
+  ];
+  const account = {
+    runes,
+    artifacts: [],
+    units: [
+      { id: 9501, master: 1, stars: 6, level: 40, runes: [], artifacts: [], locked: false },
+      { id: 9502, master: 2, stars: 6, level: 40, runes: [], artifacts: [], locked: false },
+      { id: 9503, master: 3, stars: 6, level: 40, runes: [], artifacts: [], locked: false },
+    ],
+    rta: { loadouts: {}, favorites: [9501, 9502, 9503] },
+  };
+  const wish = { ...createEmptyRtaWish(), min: { spd: 1 } };
+  const wishes = { 9501: wish, 9502: wish, 9503: wish };
+  const base = {
+    order: [9501, 9502, 9503],
+    gapMin: 1,
+    gapMax: 2,
+    lastPanelMin: 0,
+    battleBonus: { 9501: 10, 9502: 20, 9503: 30 },
+  };
+
+  // 中間第 2 隻指定精確面板 131（下限＝上限），第 3 隻下限 120 → 本來就符合的鏈要達成
+  const exact = planRtaWishes(account, monsters, [9501, 9502, 9503], wishes, {
+    speedChain: { ...base, unitLimits: { 9502: { min: 131, max: 131 }, 9503: { min: 120, max: 0 } } },
+  });
+  assert.equal(exact.allOk, true);
+  assert.equal(exact.speedChain.ok, true, "特定魔靈的速度限制也要達成");
+  assert.deepEqual(exact.speedChain.rows.map((r) => r.panelSpd), [142, 131, 120]);
+  assert.equal(exact.speedChain.rows[0].panelMin, 0);
+  assert.equal(exact.speedChain.rows[1].panelMin, 131);
+  assert.equal(exact.speedChain.rows[1].panelMax, 131);
+  assert.equal(exact.speedChain.rows[1].speedOk, true);
+  assert.equal(exact.speedChain.rows[2].panelMin, 120);
+  assert.equal(exact.speedChain.rows[2].speedOk, true);
+  assert.ok(exact.speedChain.rows.every((r) => r.speedOk === true));
+
+  // 中間第 2 隻下限拉到 133（這組符文沒有 133 的面板）→ 回報低於指定下限，第 2 隻變成部分達成
+  const tooHigh = planRtaWishes(account, monsters, [9501, 9502, 9503], wishes, {
+    speedChain: { ...base, unitLimits: { 9502: { min: 133, max: 0 } } },
+  });
+  assert.equal(tooHigh.speedChain.ok, false);
+  assert.equal(tooHigh.speedChain.rows[1].panelMin, 133);
+  assert.equal(tooHigh.speedChain.rows[1].speedOk, false);
+  assert.ok(tooHigh.speedChain.misses.some((m) => m.includes("低於指定下限 133")));
+  const midUnit = tooHigh.units.find((u) => u.unitId === 9502);
+  assert.equal(midUnit.status, "partial");
+  assert.ok(midUnit.misses.some((m) => m.type === "chain" && m.detail.includes("低於指定下限 133")));
+  assert.ok(tooHigh.speedChain.rows.every((r) => r.battleSpd != null && r.gapOk), "相鄰差距仍要符合");
+
+  // 中間第 2 隻上限壓到 100（低於目前 131）→ 回報高於指定上限
+  const tooLow = planRtaWishes(account, monsters, [9501, 9502, 9503], wishes, {
+    speedChain: { ...base, unitLimits: { 9502: { min: 0, max: 100 } } },
+  });
+  assert.equal(tooLow.speedChain.ok, false);
+  assert.equal(tooLow.speedChain.rows[1].panelMax, 100);
+  assert.equal(tooLow.speedChain.rows[1].speedOk, false);
+  assert.ok(tooLow.speedChain.misses.some((m) => m.includes("高於指定上限 100")));
+  assert.ok(
+    tooLow.units
+      .find((u) => u.unitId === 9502)
+      .misses.some((m) => m.type === "chain" && m.detail.includes("高於指定上限 100")),
+  );
+});
+
 check("rtaWish: 已儲存計算結果的清理、快照保存、上限與 Deck 同步", () => {
   const monster = wishMonster(4, "SavedA", 100);
   const runes = [...wishRuneSet(4001, 13, { 1: [[8, 5]] }), ...wishRuneSet(4011, 15, { 1: [[8, 5]] })];
@@ -4942,6 +5046,9 @@ check("rtaWish: 已儲存計算結果的清理、快照保存、上限與 Deck �
   assert.equal(savedChain.result.speedChain.rows[0].bonus, 20);
   assert.equal(savedChain.result.speedChain.rows[0].battleSpd, savedChain.result.speedChain.rows[0].panelSpd + 20);
   assert.equal(savedChain.result.speedChain.rows[0].gapToNext, null);
+  assert.equal(savedChain.result.speedChain.rows[0].panelMin, 145);
+  assert.equal(savedChain.result.speedChain.rows[0].panelMax, 0);
+  assert.equal(savedChain.result.speedChain.rows[0].speedOk, true);
 
   // 存到 deck：正規化、舊存檔補空陣列、removePoolUnits 不刪已儲存結果、雲端合併保留
   const deck = engine.createEmptyDeck();

@@ -104,7 +104,13 @@ export interface RtaWishMissChain {
 }
 export type RtaWishMiss = RtaWishMissMin | RtaWishMissSub | RtaWishMissLayout | RtaWishMissChain;
 
-/** 速度鏈設定：由快到慢的順序、相鄰戰鬥速度差範圍、最後一隻的速度下限 */
+/** 速度鏈中某一隻魔靈的面板速度限制（0 = 不限） */
+export interface RtaWishUnitSpeedLimit {
+  min: number;
+  max: number;
+}
+
+/** 速度鏈設定：由快到慢的順序、相鄰戰鬥速度差範圍、最後一隻的速度下限、特定魔靈的面板速度限制 */
 export interface RtaWishSpeedChainConfig {
   enabled: boolean;
   /** 相鄰差距下限：0（可同速）或 1（不可同速） */
@@ -117,6 +123,8 @@ export interface RtaWishSpeedChainConfig {
   anchorValue: number;
   /** 速度鏈順序（unit id，由快到慢） */
   order: number[];
+  /** 速度鏈中特定魔靈的面板速度限制（unit id → { min, max }；0 = 不限） */
+  unitLimits: Record<number, RtaWishUnitSpeedLimit>;
 }
 
 export interface RtaWishSpeedChainOptions {
@@ -128,6 +136,8 @@ export interface RtaWishSpeedChainOptions {
   lastPanelMin: number;
   /** 每隻的戰鬥速度附加量：ceil(基礎速度 ×（建築%＋隊長技%）/ 100) */
   battleBonus: Record<number, number>;
+  /** 特定魔靈的面板速度限制（unit id → { min?, max? }；0／未設 = 不限） */
+  unitLimits?: Record<number, { min?: number; max?: number }>;
 }
 
 export interface RtaWishPlanOptions {
@@ -144,6 +154,12 @@ export interface RtaWishSpeedChainRow {
   /** 與下一隻（更慢）的戰鬥速度差距；最後一隻為 null */
   gapToNext: number | null;
   gapOk: boolean;
+  /** 這隻套用的面板速度下限（含最後一隻下限與個別限制；0 = 不限） */
+  panelMin?: number;
+  /** 這隻套用的面板速度上限（0 = 不限） */
+  panelMax?: number;
+  /** 面板速度是否在限制範圍內（未設定限制時為 true） */
+  speedOk?: boolean;
 }
 
 export interface RtaWishSpeedChainResult {
@@ -229,7 +245,15 @@ const finiteOrNull = (value: unknown): number | null => {
 
 /** 建立預設的空白速度鏈設定（預設不啟用；差距 0–2；最後一隻以面板速度為準）。 */
 export function createEmptyRtaWishSpeedChain(): RtaWishSpeedChainConfig {
-  return { enabled: false, gapMin: 0, gapMax: 2, anchorMode: "panel", anchorValue: 0, order: [] };
+  return {
+    enabled: false,
+    gapMin: 0,
+    gapMax: 2,
+    anchorMode: "panel",
+    anchorValue: 0,
+    order: [],
+    unitLimits: {},
+  };
 }
 
 /** 清理速度鏈設定（本機儲存讀取用）。 */
@@ -250,6 +274,22 @@ export function cleanRtaWishSpeedChain(raw: unknown): RtaWishSpeedChainConfig {
         ),
       ]
     : [];
+  const unitLimits: Record<number, RtaWishUnitSpeedLimit> = {};
+  if (r.unitLimits && typeof r.unitLimits === "object" && !Array.isArray(r.unitLimits)) {
+    let count = 0;
+    for (const [key, value] of Object.entries(r.unitLimits as Record<string, unknown>)) {
+      if (count >= 100) break;
+      const uid = Number(key);
+      if (!Number.isInteger(uid) || uid === 0) continue;
+      if (!value || typeof value !== "object") continue;
+      const entry = value as Record<string, unknown>;
+      const min = clampInt(entry.min, 0, 100_000);
+      const max = clampInt(entry.max, 0, 100_000);
+      if (min === 0 && max === 0) continue;
+      unitLimits[uid] = { min, max };
+      count++;
+    }
+  }
   return {
     enabled: r.enabled === true,
     gapMin,
@@ -257,6 +297,7 @@ export function cleanRtaWishSpeedChain(raw: unknown): RtaWishSpeedChainConfig {
     anchorMode: r.anchorMode === "bonus" ? "bonus" : "panel",
     anchorValue: clampInt(r.anchorValue, 0, 100_000),
     order,
+    unitLimits,
   };
 }
 
@@ -398,6 +439,10 @@ function cleanWishSavedSpeedChain(raw: unknown): RtaWishSpeedChainResult | undef
       const row = item as Record<string, unknown>;
       const unitId = Math.round(finiteOr(row.unitId, 0));
       if (unitId === 0) continue;
+      const hasPanelMin = row.panelMin != null;
+      const hasPanelMax = row.panelMax != null;
+      const panelMin = clampInt(row.panelMin, 0, 100_000);
+      const panelMax = clampInt(row.panelMax, 0, 100_000);
       rows.push({
         unitId,
         name: String(row.name ?? "").slice(0, 80),
@@ -406,6 +451,9 @@ function cleanWishSavedSpeedChain(raw: unknown): RtaWishSpeedChainResult | undef
         bonus: Math.round(finiteOr(row.bonus, 0)),
         gapToNext: finiteOrNull(row.gapToNext),
         gapOk: row.gapOk === true,
+        ...(hasPanelMin ? { panelMin } : {}),
+        ...(hasPanelMax ? { panelMax } : {}),
+        ...(typeof row.speedOk === "boolean" ? { speedOk: row.speedOk } : {}),
       });
     }
   }
@@ -649,8 +697,12 @@ interface UnitCtx {
   scarcity: number;
   /** 戰鬥速度附加量：ceil(基礎速度 ×（速度建築%＋隊長技%）/ 100) */
   battleBonus: number;
-  /** 速度鏈用：每個位置依速度貢獻「最快／最慢交錯」排序的候選（只在啟用速度鏈時建立） */
+  /** 速度鏈用：每個位置依速度貢獻排序的候選（只在啟用速度鏈時建立） */
   speedCands: number[][];
+  /** 速度鏈的個別面板速度下限（0 = 不限；不含最後一隻 anchor） */
+  panelSpeedMin: number;
+  /** 速度鏈的個別面板速度上限（0 = 不限） */
+  panelSpeedMax: number;
 }
 
 interface BeamState {
@@ -963,6 +1015,8 @@ export function planRtaWishes(
       scarcity: 0,
       battleBonus: chainOpt?.battleBonus?.[unitId] ?? 0,
       speedCands: [Array(0), [], [], [], [], [], []],
+      panelSpeedMin: Math.max(0, Math.round(Number(chainOpt?.unitLimits?.[unitId]?.min) || 0)),
+      panelSpeedMax: Math.max(0, Math.round(Number(chainOpt?.unitLimits?.[unitId]?.max) || 0)),
     });
   }
   if (contexts.length === 0) {
@@ -1553,27 +1607,46 @@ export function planRtaWishes(
       warnings.push(`速度鏈順序漏了 ${missingCount} 隻已設定魔靈，這些魔靈這次不套用速度鏈條件。`);
     }
   }
+  /** 這隻在速度鏈上的面板速度下限（最後一隻下限＋個別下限取大；0 = 不限） */
+  const panelMinOf = (ci: number): number => {
+    let min = contexts[ci].panelSpeedMin;
+    if (chainAnchorApplies && chainPosOf.get(ci) === chainAll.length - 1) {
+      min = Math.max(min, chainLastPanelMin);
+    }
+    return min;
+  };
+  /** 這隻在速度鏈上的面板速度上限（0 = 不限） */
+  const panelMaxOf = (ci: number): number => contexts[ci].panelSpeedMax;
+  /** 面板速度限制違反的點數（低於下限或高於上限幾速） */
+  const panelBoundViolation = (ci: number, panel: number): number => {
+    let points = 0;
+    const min = panelMinOf(ci);
+    if (min > 0 && panel < min) points += min - panel;
+    const max = panelMaxOf(ci);
+    if (max > 0 && panel > max) points += panel - max;
+    return points;
+  };
   const gapViolation = (diff: number): number =>
     diff < chainGapMin ? chainGapMin - diff : diff > chainGapMax ? diff - chainGapMax : 0;
   const battleOf = (ci: number, ev: BuildEval | null | undefined): number | null =>
     ev ? ev.stats.spd + contexts[ci].battleBonus : null;
-  /** 目前（可覆寫指定幾隻）整條速度鏈的違反點數：相鄰差距超出 + 最後一隻面板不足 */
+  /** 目前（可覆寫指定幾隻）整條速度鏈的違反點數：相鄰差距超出 + 每隻的面板速度下限／上限 */
   const chainViolationPoints = (overrides?: Map<number, BuildEval | null>): number => {
     if (!chainEnabled) return 0;
-    const speedAt = (ci: number): number | null => {
-      if (overrides && overrides.has(ci)) return battleOf(ci, overrides.get(ci) ?? null);
-      return battleOf(ci, current[ci]);
+    const evAt = (ci: number): BuildEval | null => {
+      if (overrides && overrides.has(ci)) return overrides.get(ci) ?? null;
+      return current[ci];
     };
+    const speedAt = (ci: number): number | null => battleOf(ci, evAt(ci));
     let points = 0;
     for (let pos = 0; pos + 1 < chainAll.length; pos++) {
       const a = speedAt(chainAll[pos]);
       const b = speedAt(chainAll[pos + 1]);
       if (a != null && b != null) points += gapViolation(a - b);
     }
-    if (chainAnchorApplies) {
-      const lastCi = chainAll[chainAll.length - 1];
-      const ev = overrides && overrides.has(lastCi) ? overrides.get(lastCi) ?? null : current[lastCi];
-      if (ev) points += Math.max(0, chainLastPanelMin - ev.stats.spd);
+    for (const ci of chainAll) {
+      const ev = evAt(ci);
+      if (ev) points += panelBoundViolation(ci, ev.stats.spd);
     }
     return points;
   };
@@ -1587,10 +1660,11 @@ export function planRtaWishes(
     : 0;
   const chainTargetPanelSpeed: number[] = new Array<number>(contexts.length).fill(0);
   if (chainEnabled) {
-    const offsets = chainAll.map((_, pos) => (chainAll.length - 1 - pos) * chainTargetGap);
-    const lastCi = chainAll[chainAll.length - 1];
-    let lastBattleTarget = chainAnchorApplies ? chainLastPanelMin + contexts[lastCi].battleBonus : 0;
-    chainAll.forEach((ci, pos) => {
+    // 由慢到快排目標：每隻先抓自然可達最低／配裝條件／個別下限，再讓更快的一隻多目標差距；
+    // 若個別上限較低，就把目標壓在上限內（差距縮到 gapMin，真的卡住才犧牲上限）。
+    const tBattle = new Array<number>(chainAll.length).fill(0);
+    for (let pos = chainAll.length - 1; pos >= 0; pos--) {
+      const ci = chainAll[pos];
       const ctx = contexts[ci];
       let minFlat = 0;
       let naturalOk = true;
@@ -1611,13 +1685,25 @@ export function planRtaWishes(
         ? ctx.base.spd + ctx.baseVec[6] + minFlat + ctx.battleBonus
         : ctx.base.spd + ctx.battleBonus;
       const condMinBattle = ctx.mins[0] > 0 ? ctx.mins[0] + ctx.battleBonus : 0;
-      const needLast = Math.max(naturalMinBattle, condMinBattle) - offsets[pos];
-      if (needLast > lastBattleTarget) lastBattleTarget = needLast;
-    });
-    chainAll.forEach((ci, pos) => {
-      const targetPanel = Math.round(lastBattleTarget + offsets[pos] - contexts[ci].battleBonus);
-      chainTargetPanelSpeed[ci] = targetPanel;
-    });
+      const minP = panelMinOf(ci);
+      const maxP = panelMaxOf(ci);
+      const boundMinBattle = minP > 0 ? minP + ctx.battleBonus : 0;
+      const lower = Math.max(naturalMinBattle, condMinBattle, boundMinBattle, 0);
+      const upper = maxP > 0 ? maxP + ctx.battleBonus : Infinity;
+      if (pos === chainAll.length - 1) {
+        tBattle[pos] = lower;
+      } else {
+        const next = tBattle[pos + 1];
+        const lo = Math.max(lower, next + chainGapMin);
+        const hi = upper === Infinity ? Infinity : Math.max(lo, upper);
+        tBattle[pos] = Math.min(hi, Math.max(lo, next + chainTargetGap));
+      }
+      let targetPanel = Math.round(tBattle[pos] - ctx.battleBonus);
+      if (minP > 0) targetPanel = Math.max(minP, targetPanel);
+      // 上限真的和差距需求衝突時，目標先維持合法差距，讓罰則去取捨
+      if (maxP > 0 && tBattle[pos] <= upper + 1e-9) targetPanel = Math.min(maxP, targetPanel);
+      chainTargetPanelSpeed[ci] = Math.max(0, targetPanel);
+    }
   }
   const chainTargetDeviation = (overrides?: Map<number, BuildEval | null>): number => {
     if (!chainEnabled) return 0;
@@ -1647,16 +1733,37 @@ export function planRtaWishes(
       const ci = chainAll[pos];
       const ctx = contexts[ci];
       if (!ctx.standaloneOk || !current[ci]) continue;
+      const bonus = ctx.battleBonus;
+      const minP = panelMinOf(ci);
+      const maxP = panelMaxOf(ci);
+      const minBattle = minP > 0 ? minP + bonus : 0;
+      const maxBattle = maxP > 0 ? maxP + bonus : Infinity;
       let targetBattle: number | null = null;
+      let nextMinBattle = 0;
       if (pos === chainAll.length - 1) {
-        if (chainAnchorApplies) targetBattle = chainLastPanelMin + ctx.battleBonus;
-        else targetBattle = battleOf(ci, current[ci]);
+        // 最後一隻：目前速度已在限制內就維持；低於下限拉到下限、高於上限壓到上限
+        const curBattle = battleOf(ci, current[ci]) ?? 0;
+        let t = curBattle;
+        if (minBattle > 0 && t < minBattle) t = minBattle;
+        if (maxBattle !== Infinity && t > maxBattle) t = maxBattle;
+        if (minBattle > maxBattle) t = minBattle;
+        targetBattle = t;
       } else {
         const nextBattle = battleOf(chainAll[pos + 1], current[chainAll[pos + 1]]);
-        if (nextBattle != null) targetBattle = nextBattle + chainGapMin;
+        if (nextBattle == null) continue;
+        nextMinBattle = nextBattle + chainGapMin;
+        let t = nextMinBattle;
+        if (minBattle > t) t = minBattle;
+        if (maxBattle !== Infinity && t > maxBattle && maxBattle >= nextMinBattle) t = maxBattle;
+        targetBattle = t;
       }
       if (targetBattle == null) continue;
-      chainTargetPanelSpeed[ci] = Math.max(0, Math.round(targetBattle - ctx.battleBonus));
+      let targetPanel = Math.max(0, Math.round(targetBattle - bonus));
+      if (minP > 0) targetPanel = Math.max(minP, targetPanel);
+      const upperCompatible =
+        maxP > 0 && (pos === chainAll.length - 1 || maxBattle >= nextMinBattle);
+      if (upperCompatible) targetPanel = Math.min(panelMaxOf(ci), targetPanel);
+      chainTargetPanelSpeed[ci] = targetPanel;
       if (rebuildUnit(ci)) anyChanged = true;
     }
     return anyChanged;
@@ -1676,17 +1783,14 @@ export function planRtaWishes(
     let before = 0;
     if (prevBattle != null && curBattle != null) before += gapViolation(prevBattle - curBattle);
     if (nextBattle != null && curBattle != null) before += gapViolation(curBattle - nextBattle);
-    if (chainAnchorApplies && pos === chainAll.length - 1 && curPanel != null) {
-      before += Math.max(0, chainLastPanelMin - curPanel);
-    }
+    if (curPanel != null) before += panelBoundViolation(ci, curPanel);
     if (targetPanel > 0 && curPanel != null) before += chainTargetWeight * Math.abs(curPanel - targetPanel);
     const scale = LOSS_W_OBJ * Math.max(1e-9, contexts[ci].indepSoft);
-    const isLast = pos === chainAll.length - 1;
     return (panelSpd: number, battleSpd: number) => {
       let after = 0;
       if (prevBattle != null) after += gapViolation(prevBattle - battleSpd);
       if (nextBattle != null) after += gapViolation(battleSpd - nextBattle);
-      if (chainAnchorApplies && isLast) after += Math.max(0, chainLastPanelMin - panelSpd);
+      after += panelBoundViolation(ci, panelSpd);
       if (targetPanel > 0) after += chainTargetWeight * Math.abs(panelSpd - targetPanel);
       return -scale * ((after - before) / 100);
     };
@@ -1864,9 +1968,10 @@ export function planRtaWishes(
             affected.add(chainAll[pos + 1]);
           }
         }
-        const lastCi = chainAll[chainAll.length - 1];
-        const lastEv = current[lastCi];
-        if (chainAnchorApplies && lastEv && lastEv.stats.spd < chainLastPanelMin) affected.add(lastCi);
+        for (const ci of chainAll) {
+          const ev = current[ci];
+          if (ev && panelBoundViolation(ci, ev.stats.spd) > 0) affected.add(ci);
+        }
         let changed = false;
         for (const ci of affected) {
           if (Date.now() > deadline) break;
@@ -1983,6 +2088,12 @@ export function planRtaWishes(
       const res = units[ci];
       const panelSpd = res.stats ? res.stats.spd : null;
       const battleSpd = panelSpd != null ? panelSpd + ctx.battleBonus : null;
+      const panelMin = panelMinOf(ci);
+      const panelMax = panelMaxOf(ci);
+      const speedOk =
+        panelSpd != null &&
+        (panelMin === 0 || panelSpd >= panelMin) &&
+        (panelMax === 0 || panelSpd <= panelMax);
       if (battleSpd == null) {
         chainMisses.push(`第 ${pos + 1} 隻「${ctx.name}」沒有可用配法，無法計算戰鬥速度。`);
       }
@@ -1994,6 +2105,9 @@ export function planRtaWishes(
         bonus: ctx.battleBonus,
         gapToNext: null,
         gapOk: true,
+        panelMin,
+        panelMax,
+        speedOk,
       };
     });
     for (let i = 0; i < rows.length; i++) {
@@ -2032,6 +2146,23 @@ export function planRtaWishes(
         const msg = `最後一隻面板速度 ${lastRow.panelSpd} 低於下限 ${chainLastPanelMin}（戰鬥速度 ${lastRow.battleSpd} 低於 ${lastBattleMin}）`;
         chainMisses.push(`第 ${lastPos + 1} 隻「${lastRow.name}」${msg}`);
         addUnitChainMiss(chainAll[lastPos], msg);
+      }
+    }
+    // 速度鏈中特定魔靈的面板速度下限／上限
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const ci = chainAll[i];
+      const ctx = contexts[ci];
+      if (row.panelSpd == null) continue;
+      if (ctx.panelSpeedMin > 0 && row.panelSpd < ctx.panelSpeedMin) {
+        const msg = `面板速度 ${row.panelSpd} 低於指定下限 ${ctx.panelSpeedMin}`;
+        chainMisses.push(`第 ${i + 1} 隻「${row.name}」${msg}`);
+        addUnitChainMiss(ci, msg);
+      }
+      if (ctx.panelSpeedMax > 0 && row.panelSpd > ctx.panelSpeedMax) {
+        const msg = `面板速度 ${row.panelSpd} 高於指定上限 ${ctx.panelSpeedMax}`;
+        chainMisses.push(`第 ${i + 1} 隻「${row.name}」${msg}`);
+        addUnitChainMiss(ci, msg);
       }
     }
     for (const [ci, details] of unitChainMisses) {
