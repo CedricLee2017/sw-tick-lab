@@ -71,7 +71,7 @@ const {
   cleanRtaUnitWish, createEmptyRtaWish, rtaWishHasRequirements, rtaWishIsActive, rtaWishSetSummary,
   planRtaWishes,
   loadRtaDeckLibrary, saveRtaDeckLibrary, sanitizeRtaDeckName, newRtaDeckId, activeRtaDeckEntry,
-  RTA_DECK_LIBRARY_SUFFIX,
+  RTA_DECK_LIBRARY_SUFFIX, mergeRtaDeckLibraries, parseRtaDeckLibrary,
 } = engine;
 
 /** 技能資料（判斷提條技能用） */
@@ -4772,6 +4772,51 @@ check("rtaDecks: 多個 RTA Deck 儲存、切換與舊版遷移", () => {
     if (prev === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prev;
   }
+});
+
+check("rtaDecks: 雲端清單合併（跨裝置同步）", () => {
+  assert.equal(parseRtaDeckLibrary(null), null);
+  assert.equal(parseRtaDeckLibrary({ decks: [] }), null);
+  const now = Date.now();
+  const makeDeck = (id, name, updatedAt, pool = [1]) => ({
+    id,
+    name,
+    deck: { ...engine.createEmptyDeck(), pool },
+    createdAt: now - 1000,
+    updatedAt,
+  });
+  const localPristine = {
+    version: 1,
+    activeId: "d_local_empty",
+    decks: [makeDeck("d_local_empty", "我的 RTA Deck", now, [])],
+  };
+  const remoteWater = {
+    version: 1,
+    activeId: "d_water",
+    decks: [makeDeck("d_water", "RTA deck 水雙子核心", now)],
+  };
+  const adopted = mergeRtaDeckLibraries(localPristine, remoteWater);
+  assert.equal(adopted.decks.length, 1, "全新空白本機清單要直接採用雲端清單");
+  assert.equal(adopted.activeId, "d_water");
+  assert.equal(adopted.decks[0].name, "RTA deck 水雙子核心");
+
+  const local = {
+    version: 1,
+    activeId: "d_a",
+    decks: [makeDeck("d_a", "舊名字", now - 500), makeDeck("d_local", "本機新增", now - 100)],
+  };
+  const remote = {
+    version: 1,
+    activeId: "d_remote_only",
+    decks: [makeDeck("d_a", "新名字", now), makeDeck("d_remote_only", "RTA deck 水雙子核心", now - 200)],
+  };
+  const merged = mergeRtaDeckLibraries(local, remote);
+  assert.equal(merged.decks.length, 3, "兩邊獨有的 Deck 都要保留");
+  assert.equal(merged.decks.find((d) => d.id === "d_a").name, "新名字", "同 id 以 updatedAt 較新者為準");
+  assert.ok(merged.decks.some((d) => d.id === "d_local"));
+  assert.ok(merged.decks.some((d) => d.id === "d_remote_only"));
+  assert.equal(merged.activeId, "d_a", "activeId 優先維持本機目前選中的 Deck");
+  assert.equal(merged.decks.find((d) => d.id === "d_remote_only").name, "RTA deck 水雙子核心");
 });
 
 console.log(`\n✅ 全部 ${passed} 項測試通過（配符耗時 ${elapsed} ms）\n`);

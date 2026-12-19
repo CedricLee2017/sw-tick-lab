@@ -2328,6 +2328,33 @@ p { margin: 0; }
 }
 .rta-deck-bar .select,
 .rta-deck-bar .input { padding: 5px 8px; font-size: 11.5px; }
+.rta-deck-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 280px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: rgba(11, 17, 32, .45);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.rta-deck-chip:hover { border-color: #2f416b; color: var(--text); }
+.rta-deck-chip.active {
+  border-color: var(--gold);
+  background: rgba(242, 198, 92, .14);
+  color: var(--gold);
+}
+.rta-deck-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rta-new-name-field {
   display: flex;
   flex-direction: column;

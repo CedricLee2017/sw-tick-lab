@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { accountGameKey, MONSTER_MAP, unitLabel, useStore } from "../store";
+import { useAuth } from "../lib/auth";
 import { ELEMENTS, RUNE_SETS, SET_BY_ID, STAT_KEYS, STAT_META, type StatKey } from "../lib/constants";
 import { rtaView } from "../lib/rta";
 import { buildUsageIndex } from "../lib/usage";
@@ -45,11 +46,15 @@ import {
   type RtaDeckState,
 } from "../lib/rtaDeck";
 import {
+  RTA_DECK_LIBRARY_SUFFIX,
   RTA_DECK_NAME_MAX,
   activeRtaDeckEntry,
   createEmptyRtaDeckLibrary,
   loadRtaDeckLibrary,
+  mergeRtaDeckLibraries,
   newRtaDeckId,
+  pullRtaDeckLibrary,
+  pushRtaDeckLibrary,
   sanitizeRtaDeckName,
   saveRtaDeckLibrary,
   type RtaDeckLibrary,
@@ -294,6 +299,7 @@ interface RtaDeckProps {
 
 export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const account = useStore((s) => s.account);
+  const authUser = useAuth((s) => s.user);
   const settings = useStore((s) => s.settings);
   const grind = settings.bonus.grind;
   const lockedSet = useMemo(() => new Set(settings.lockedRunes), [settings.lockedRunes]);
@@ -307,10 +313,14 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const key = accountGameKey(account);
     return key ? `${RTA_DECK_STORAGE_PREFIX}${key}` : "";
   }, [account]);
+  /** 雲端同步用的存檔識別（例如 id:36607） */
+  const syncKey = storageKey ? storageKey.slice(RTA_DECK_STORAGE_PREFIX.length) : "";
 
   const [library, setLibrary] = useState<RtaDeckLibrary>(() => createEmptyRtaDeckLibrary());
   const loadedKey = useRef("");
   const skipSave = useRef(true);
+  /** 已經成功讀過雲端清單的 storageKey（避免還沒讀完就先把本機資料蓋上雲端） */
+  const [remoteReadyKey, setRemoteReadyKey] = useState("");
   const [deckNameEditing, setDeckNameEditing] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
 
@@ -354,6 +364,53 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     }
     if (loadedKey.current) saveRtaDeckLibrary(loadedKey.current, library);
   }, [library]);
+
+  // 其他分頁新增 / 改名 / 切換 Deck 時同步更新這個分頁，避免舊分頁之後把新 Deck 蓋掉
+  useEffect(() => {
+    if (!storageKey || typeof window === "undefined") return;
+    const watchKey = `${storageKey}${RTA_DECK_LIBRARY_SUFFIX}`;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== watchKey || !loadedKey.current) return;
+      skipSave.current = true;
+      setLibrary(loadRtaDeckLibrary(loadedKey.current));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey]);
+
+  // 登入後從雲端拉取這個存檔的 RTA Deck 清單並合併（讓另一台電腦／瀏覽器新增或改名的 Deck 同步出現）
+  useEffect(() => {
+    if (!storageKey || !syncKey || !authUser?.id) {
+      setRemoteReadyKey("");
+      return;
+    }
+    let cancelled = false;
+    const targetKey = storageKey;
+    setRemoteReadyKey("");
+    void (async () => {
+      try {
+        const remote = await pullRtaDeckLibrary(syncKey);
+        if (cancelled || loadedKey.current !== targetKey) return;
+        if (remote) setLibrary((prev) => mergeRtaDeckLibraries(prev, remote));
+        setRemoteReadyKey(targetKey);
+      } catch {
+        // 未登入 / 離線 / 後端暫時不可用：維持只用本機資料，不覆蓋雲端
+        if (!cancelled) setRemoteReadyKey("");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, syncKey, authUser?.id]);
+
+  // 成功讀過雲端後，RTA Deck 清單有變動就延遲備份回雲端
+  useEffect(() => {
+    if (!syncKey || !authUser?.id || !loadedKey.current || remoteReadyKey !== storageKey) return;
+    const timer = window.setTimeout(() => {
+      void pushRtaDeckLibrary(syncKey, library).catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [library, syncKey, authUser?.id, remoteReadyKey, storageKey]);
 
   const update = (fn: (prev: RtaDeckState) => RtaDeckState) => {
     // 設定一改，舊的組合就不再對應目前的條件；先清掉避免誤用
@@ -1714,24 +1771,29 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           <div style={{ minWidth: 0 }}>
             <div className="card-title">
               <Timer size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
-              RTA Deck · 常用魔靈池 <span className="dim tiny">{deck.pool.length} / {RTA_POOL_MAX}</span>
+              RTA Deck · 常用魔靈池
+              {activeEntry && <span className="gold"> · {activeEntry.name}</span>}{" "}
+              <span className="dim tiny">{deck.pool.length} / {RTA_POOL_MAX}</span>
             </div>
 
             <div className="rta-deck-bar row wrap">
-              <span className="tiny dim">目前 Deck</span>
-              <select
-                className="select"
-                style={{ width: 230 }}
-                value={activeDeckId}
-                onChange={(e) => switchDeck(e.target.value)}
-                title="切換之前新增過的 RTA Deck（每個 Deck 各自保存魔靈池、配裝條件與配裝格）"
-              >
-                {library.decks.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}（{entry.deck.pool.length} 隻）
-                  </option>
-                ))}
-              </select>
+              <span className="tiny dim">RTA Deck 清單</span>
+              {library.decks.map((entry) => {
+                const active = entry.id === activeDeckId;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={`rta-deck-chip ${active ? "active" : ""}`}
+                    onClick={() => switchDeck(entry.id)}
+                    title={active ? `目前 Deck：${entry.name}（${entry.deck.pool.length} 隻）` : `切換至 ${entry.name}（${entry.deck.pool.length} 隻）`}
+                  >
+                    {active && <Check size={10} />}
+                    <span className="rta-deck-chip-name">{entry.name}</span>
+                    <span className="dim">（{entry.deck.pool.length} 隻）</span>
+                  </button>
+                );
+              })}
               {deckNameEditing ? (
                 <>
                   <input
@@ -1743,10 +1805,16 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                     placeholder="輸入 Deck 名稱（最多 40 字）"
                     onChange={(e) => setDeckNameDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") commitDeckRename();
-                      else if (e.key === "Escape") cancelDeckRename();
+                      // 中文輸入法組字時的 Enter 是用來選字，不能當成儲存
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitDeckRename();
+                      } else if (e.key === "Escape") {
+                        cancelDeckRename();
+                      }
                     }}
-                    title="輸入新的 Deck 名稱，按 Enter 儲存"
+                    title="輸入新的 Deck 名稱，按 Enter 或「儲存名稱」儲存"
                   />
                   <button type="button" className="btn btn-sm btn-primary" onClick={commitDeckRename}>
                     <Check size={12} /> 儲存名稱
@@ -1765,7 +1833,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   <Pencil size={11} /> 改名
                 </button>
               )}
-              <span className="tiny dim">共 {library.decks.length} 個 Deck</span>
+              <span className="tiny dim">共 {library.decks.length} 個 Deck · 點選 Deck 名稱可切換</span>
             </div>
 
             <div className="rta-pool-tools row wrap">
