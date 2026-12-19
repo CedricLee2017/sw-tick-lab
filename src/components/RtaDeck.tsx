@@ -1776,7 +1776,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               <span className="dim tiny">{deck.pool.length} / {RTA_POOL_MAX}</span>
             </div>
 
-            <div className="rta-deck-bar row wrap">
+            <div className="rta-deck-switcher row wrap">
               <span className="tiny dim">RTA Deck 清單</span>
               {library.decks.map((entry) => {
                 const active = entry.id === activeDeckId;
