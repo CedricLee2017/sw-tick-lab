@@ -2298,6 +2298,86 @@ p { margin: 0; }
 .rta-wish-table thead th { font-size: 11px; color: var(--muted-2); }
 .rta-wish-table tbody td { font-size: 11.5px; }
 
+/* 速度鏈（戰鬥速度）設定與結果 */
+.rta-wish-chain {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+.rta-wish-chain-toggle { cursor: pointer; user-select: none; white-space: nowrap; }
+.rta-wish-chain-hint { color: var(--muted); line-height: 1.65; }
+.rta-wish-chain-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 5px;
+}
+.rta-wish-chain-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: rgba(11, 17, 32, .32);
+  min-width: 0;
+}
+.rta-wish-chain-row.last { border-color: rgba(242, 198, 92, .42); }
+.rta-wish-chain-rank {
+  width: 18px;
+  flex: none;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.rta-wish-chain-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.rta-wish-chain-last { padding: 1px 5px; font-size: 10px; flex: none; }
+.rta-wish-chain-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.rta-wish-chain-moves { flex: none; }
+.rta-wish-chain-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rta-wish-chain-move:hover:not(:disabled) { color: var(--gold); border-color: rgba(242, 198, 92, .45); }
+.rta-wish-chain-move:disabled { opacity: .32; cursor: default; }
+.rta-wish-chain-result {
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(11, 17, 32, .3);
+  padding: 9px 10px;
+}
+.rta-wish-chain-misses { line-height: 1.6; }
+.rta-wish-chain-table th, .rta-wish-chain-table td { padding: 4px 6px; white-space: nowrap; }
+.rta-wish-chain-table thead th { font-size: 11px; color: var(--muted-2); }
+.rta-wish-chain-table tbody td { font-size: 11.5px; }
+.rta-wish-chain-table tbody tr.rta-wish-chain-bad { background: rgba(239, 99, 99, .07); }
+
 .rta-new-card-on {
   border-color: var(--gold);
   background: rgba(242, 198, 92, .1);

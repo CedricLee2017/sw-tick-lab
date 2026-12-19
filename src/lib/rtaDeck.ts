@@ -9,7 +9,7 @@ import { normalizeFocus } from "./optimizer";
 import { roleSetup } from "./teamRoles";
 import type { TeamRole } from "./teamOptimizer";
 import type { FocusEntry, Stats } from "./types";
-import { cleanRtaUnitWish, type RtaUnitWish } from "./rtaWish";
+import { cleanRtaUnitWish, cleanRtaWishSpeedChain, createEmptyRtaWishSpeedChain, type RtaUnitWish, type RtaWishSpeedChainConfig } from "./rtaWish";
 
 export const RTA_DECK_VERSION = 1;
 export const RTA_POOL_MAX = 80;
@@ -117,6 +117,8 @@ export interface RtaDeckState {
   results: Record<string, RtaDeckResult>;
   /** 每隻魔靈的配裝條件（unit id → 條件；「新增 RTA Deck」與「計算」使用） */
   wishes: Record<number, RtaUnitWish>;
+  /** 速度鏈條件：順序、相鄰戰鬥速度差、最後一隻速度下限（「計算」使用） */
+  wishSpeedChain: RtaWishSpeedChainConfig;
   updatedAt: number;
 }
 
@@ -167,6 +169,7 @@ export function createEmptyDeck(): RtaDeckState {
     objective: "eff",
     results: {},
     wishes: {},
+    wishSpeedChain: createEmptyRtaWishSpeedChain(),
     updatedAt: Date.now(),
   };
 }
@@ -362,6 +365,7 @@ export function normalizeRtaDeckState(rawInput: unknown): RtaDeckState {
         : "eff",
       results,
       wishes,
+      wishSpeedChain: cleanRtaWishSpeedChain(raw.wishSpeedChain),
       updatedAt: Number(raw.updatedAt) || Date.now(),
     };
   } catch {
@@ -417,6 +421,10 @@ export function removePoolUnits(deck: RtaDeckState, unitIds: Iterable<number>): 
     panelSpdAdjust,
     results,
     wishes,
+    wishSpeedChain: {
+      ...(deck.wishSpeedChain ?? createEmptyRtaWishSpeedChain()),
+      order: (deck.wishSpeedChain?.order ?? []).filter((id) => !remove.has(id)),
+    },
     updatedAt: Date.now(),
   };
 }

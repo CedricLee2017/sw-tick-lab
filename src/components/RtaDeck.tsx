@@ -81,6 +81,7 @@ import {
 import {
   RTA_WISH_STAT_KEYS,
   RTA_WISH_STAT_LABEL,
+  createEmptyRtaWishSpeedChain,
   planRtaWishes,
   rtaWishHasRequirements,
   rtaWishIsActive,
@@ -89,7 +90,9 @@ import {
   rtaWishStatusOf,
   type RtaUnitWish,
   type RtaWishMiss,
+  type RtaWishPlanOptions,
   type RtaWishPlanResult,
+  type RtaWishSpeedChainConfig,
   type RtaWishStatus,
   type RtaWishUnitResult,
 } from "../lib/rtaWish";
@@ -1347,6 +1350,41 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const wishes = deck.wishes ?? {};
   /** 目前常用魔靈池中「啟用且有設定條件」的數量（給計算按鈕顯示） */
   const configuredWishCount = poolRows.filter((row) => rtaWishIsActive(wishes[row.unit.id])).length;
+
+  // ── 速度鏈條件（戰鬥速度；計入速度隊長與建築）──
+  const wishChainCfg: RtaWishSpeedChainConfig = deck.wishSpeedChain ?? createEmptyRtaWishSpeedChain();
+  const activeWishIds = poolRows.filter((row) => rtaWishIsActive(wishes[row.unit.id])).map((row) => row.unit.id);
+  const storedWishOrder = wishChainCfg.order ?? [];
+  const wishChainOrderIds = [
+    ...storedWishOrder.filter((id) => activeWishIds.includes(id)),
+    ...activeWishIds.filter((id) => !storedWishOrder.includes(id)),
+  ];
+  const wishChainLastId = wishChainOrderIds.length > 0 ? wishChainOrderIds[wishChainOrderIds.length - 1] : null;
+  const wishChainLastUnit = wishChainLastId != null ? unitOf(wishChainLastId) : undefined;
+  const wishChainLastMonster = monsterOfUnit(wishChainLastUnit);
+  const wishChainLastBaseSpd =
+    wishChainLastUnit && wishChainLastMonster
+      ? baseStats(wishChainLastMonster, wishChainLastUnit.stars, wishChainLastUnit.level).spd
+      : 0;
+  const wishChainLastBonus =
+    wishChainLastUnit && wishChainLastMonster
+      ? Math.ceil(
+          (wishChainLastBaseSpd * (Math.max(0, deck.towerSpd) + leaderPctFor(wishChainLastMonster))) / 100,
+        )
+      : 0;
+  const wishChainLastPanelMin =
+    wishChainCfg.anchorValue > 0
+      ? wishChainCfg.anchorMode === "bonus"
+        ? wishChainLastBaseSpd + wishChainCfg.anchorValue
+        : wishChainCfg.anchorValue
+      : 0;
+  const wishChainLastBattleMin = wishChainLastPanelMin > 0 ? wishChainLastPanelMin + wishChainLastBonus : 0;
+  const wishBattleBonusOf = (unit: Unit, monster: Monster): number =>
+    Math.ceil(
+      (baseStats(monster, unit.stars, unit.level).spd *
+        (Math.max(0, deck.towerSpd) + leaderPctFor(monster))) /
+        100,
+    );
   const wishResultUnit: RtaWishUnitResult | null =
     wishRuneUnitId != null ? wishPlan?.units.find((u) => u.unitId === wishRuneUnitId) ?? null : null;
   const wishResultRunes: Rune[] = wishResultUnit
@@ -1594,6 +1632,49 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     notify(`已儲存 ${unit ? unitLabel(unit) : "魔靈"} 的配裝條件；按卡片上的「計算」一起檢查所有已設定魔靈`);
   };
 
+  /** 修改速度鏈設定（可 Undo）；設定一改就清掉舊的計算結果 */
+  const applySpeedChain = (
+    fn: (prev: RtaWishSpeedChainConfig) => RtaWishSpeedChainConfig,
+    label: string,
+  ) => {
+    update(
+      (prev) => ({ ...prev, wishSpeedChain: fn(prev.wishSpeedChain ?? createEmptyRtaWishSpeedChain()) }),
+      label,
+    );
+    setWishPlan(null);
+    setWishError(null);
+  };
+
+  /** 調整速度鏈中某隻魔靈的順序（dir = -1 往前／更快，+1 往後／更慢） */
+  const moveWishChainUnit = (index: number, dir: -1 | 1) => {
+    const nextIndex = index + dir;
+    if (nextIndex < 0 || nextIndex >= wishChainOrderIds.length) return;
+    const order = wishChainOrderIds.slice();
+    const moved = order[index];
+    order[index] = order[nextIndex];
+    order[nextIndex] = moved;
+    const unit = unitOf(moved);
+    applySpeedChain(
+      (cfg) => ({ ...cfg, order }),
+      `調整速度鏈順序：${unit ? unitLabel(unit) : "魔靈"} ${dir < 0 ? "往前" : "往後"}`,
+    );
+  };
+
+  /** 切換最後一隻的速度輸入方式，並換算成等值的另一種數值（面板 ↔ 符文附加 +） */
+  const setWishChainAnchorMode = (mode: "panel" | "bonus") => {
+    applySpeedChain((cfg) => {
+      if (cfg.anchorMode === mode) return cfg;
+      let value = cfg.anchorValue;
+      if (value > 0) {
+        value =
+          mode === "bonus"
+            ? Math.max(0, Math.round(value - wishChainLastBaseSpd))
+            : Math.round(value + wishChainLastBaseSpd);
+      }
+      return { ...cfg, anchorMode: mode, anchorValue: value };
+    }, `切換速度鏈下限輸入方式為${mode === "bonus" ? "符文附加 +" : "面板速度"}`);
+  };
+
   const clearWish = (unitId: number) => {
     update((prev) => {
       const next = { ...(prev.wishes ?? {}) };
@@ -1682,10 +1763,35 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     }
     setWishRunning(true);
     setWishError(null);
+    // 速度鏈選項（僅在啟用且有參與計算的魔靈時傳入）
+    const speedChain =
+      wishChainCfg.enabled && wishChainOrderIds.length > 0
+        ? (() => {
+            const battleBonus: Record<number, number> = {};
+            for (const id of wishChainOrderIds) {
+              const unit = unitOf(id);
+              const monster = monsterOfUnit(unit);
+              if (unit && monster) battleBonus[id] = wishBattleBonusOf(unit, monster);
+            }
+            return {
+              order: wishChainOrderIds,
+              gapMin: wishChainCfg.gapMin,
+              gapMax: wishChainCfg.gapMax,
+              lastPanelMin: wishChainLastPanelMin,
+              battleBonus,
+            };
+          })()
+        : undefined;
     // 先讓畫面顯示「計算中…」再執行同步求解
     window.setTimeout(() => {
       try {
-        const result = planRtaWishes(account, MONSTER_MAP, activeIds, wishes);
+        const result = planRtaWishes(
+          account,
+          MONSTER_MAP,
+          activeIds,
+          wishes,
+          speedChain ? { speedChain } : {},
+        );
         setWishPlan(result);
         notify(
           `已計算 ${result.configuredCount} 隻：達成 ${result.okCount}、部分 ${result.partialCount}、做不到 ${result.impossibleCount}`,
@@ -2077,7 +2183,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               最多選 {RTA_POOL_MAX} 隻常用魔靈，依戰鬥速度由快到慢排序（基礎＋符文附加＋速度建築＋速度隊長）。
               下方速度可直接修改；點魔靈面板可調整「面板附加速度」，修改後會立即重算戰鬥速度與排序，
               手動修改後會多顯示反推的對應面板速度。點魔靈圖示可設這隻的「配裝條件」（符文組合、2/4/6 主屬性、副屬性權重 1–3、面板下限），
-              儲存後按「計算」一起檢查所有已設定魔靈配不配得出來；按右上角 ＋ 可加入配裝格。
+              儲存後按「計算」一起檢查所有已設定魔靈配不配得出來；也可在下方「速度鏈」啟用戰鬥速度條件（相鄰差距 0–2／1–2、最後一隻速度下限），計算時一起求解。按右上角 ＋ 可加入配裝格。
               「新增 RTA Deck」可一次選最多 {RTA_POOL_MAX} 隻魔靈建立新的常用魔靈池。
               按「複數排除」可以一次點選多隻魔靈，把她們目前裝備的符文一次排除（配符時不會再用）。
               操作錯誤時可按「復原」（Ctrl+Z）回到上一步。
@@ -2286,6 +2392,181 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
             </div>
           )}
 
+          {/* ── 速度鏈條件（戰鬥速度，由快到慢）── */}
+          <div className="rta-wish-chain col" style={{ gap: 8 }}>
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="card-title" style={{ fontSize: 13 }}>
+                  <ListOrdered size={13} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+                  速度鏈（戰鬥速度，由快到慢）
+                </div>
+                <div className="tiny dim" style={{ lineHeight: 1.6 }}>
+                  啟用後按「計算」會要求清單中的魔靈照順序排出戰鬥速度：相鄰差距在指定範圍內，最後一隻不低於速度下限。
+                  戰鬥速度＝面板速度＋ceil(基礎速度 ×（速度建築%＋速度隊長技%）/ 100)，會計入上方設定的速度建築與隊長技。
+                </div>
+              </div>
+              <label className="row tiny rta-wish-chain-toggle" style={{ gap: 5 }}>
+                <input
+                  type="checkbox"
+                  checked={wishChainCfg.enabled}
+                  onChange={(e) =>
+                    applySpeedChain(
+                      (cfg) => ({ ...cfg, enabled: e.target.checked, order: wishChainOrderIds }),
+                      `${e.target.checked ? "啟用" : "停用"}速度鏈條件`,
+                    )
+                  }
+                />
+                <span className={wishChainCfg.enabled ? "gold" : "dim"}>啟用速度鏈</span>
+              </label>
+            </div>
+            {wishChainCfg.enabled && (
+              <>
+                <div className="row wrap" style={{ gap: 10 }}>
+                  <span className="row tiny" style={{ gap: 4 }}>
+                    <span className="dim">相鄰戰鬥速度差距</span>
+                    <select
+                      className="select"
+                      style={{ width: 160 }}
+                      value={`${wishChainCfg.gapMin}-${wishChainCfg.gapMax}`}
+                      onChange={(e) => {
+                        const [min, max] = e.target.value.split("-").map(Number);
+                        applySpeedChain(
+                          (cfg) => ({ ...cfg, gapMin: min, gapMax: max }),
+                          `設定速度鏈相鄰差距為 ${min}–${max}`,
+                        );
+                      }}
+                      title="由快到慢相鄰兩隻的戰鬥速度差距（前者減後者）必須落在這個範圍"
+                    >
+                      <option value="0-2">0–2（可同速）</option>
+                      <option value="1-2">1–2（不可同速）</option>
+                      {!["0-2", "1-2"].includes(`${wishChainCfg.gapMin}-${wishChainCfg.gapMax}`) && (
+                        <option value={`${wishChainCfg.gapMin}-${wishChainCfg.gapMax}`}>
+                          {wishChainCfg.gapMin}–{wishChainCfg.gapMax}
+                        </option>
+                      )}
+                    </select>
+                  </span>
+                  <span className="row tiny" style={{ gap: 4 }}>
+                    <span className="dim">最後一隻下限</span>
+                    <span className="tabs">
+                      <button
+                        type="button"
+                        className={`tab ${wishChainCfg.anchorMode === "panel" ? "active" : ""}`}
+                        onClick={() => setWishChainAnchorMode("panel")}
+                        title="輸入最後一隻的 RTA 面板總速度（符文＋神器）"
+                      >
+                        面板速度
+                      </button>
+                      <button
+                        type="button"
+                        className={`tab ${wishChainCfg.anchorMode === "bonus" ? "active" : ""}`}
+                        onClick={() => setWishChainAnchorMode("bonus")}
+                        title="輸入最後一隻的符文附加速度（面板上顯示的 + 數值）"
+                      >
+                        符文附加 +
+                      </button>
+                    </span>
+                    <NumberInput
+                      className="input mono"
+                      min={0}
+                      max={9999}
+                      step={1}
+                      value={wishChainCfg.anchorValue}
+                      onChange={(v) =>
+                        applySpeedChain(
+                          (cfg) => ({ ...cfg, anchorValue: Math.max(0, Math.min(9999, Math.round(v))) }),
+                          "修改速度鏈最後一隻速度下限",
+                        )
+                      }
+                      style={{ width: 70 }}
+                      title={
+                        wishChainCfg.anchorMode === "bonus"
+                          ? "最後一隻的符文附加速度下限（面板下方的 + 數值）；0 = 不設下限"
+                          : "最後一隻的面板總速度下限（不含建築與隊長技）；0 = 不設下限"
+                      }
+                    />
+                  </span>
+                </div>
+                <div className="tiny rta-wish-chain-hint">
+                  {wishChainLastUnit && wishChainLastMonster ? (
+                    wishChainCfg.anchorMode === "bonus" ? (
+                      <>
+                        最後一隻 <b>{unitLabel(wishChainLastUnit)}</b>：符文附加 +{wishChainCfg.anchorValue} → 面板速度{" "}
+                        <b className="gold">{wishChainLastBaseSpd + wishChainCfg.anchorValue}</b>（基礎 {wishChainLastBaseSpd}）→
+                        戰鬥速度{" "}
+                        <b className="gold">{wishChainLastBaseSpd + wishChainCfg.anchorValue + wishChainLastBonus}</b>
+                        （速度加成 +{wishChainLastBonus}＝ceil(基礎 {wishChainLastBaseSpd} ×（建築 {Math.max(0, deck.towerSpd)}%＋隊長{" "}
+                        {leaderPctFor(wishChainLastMonster)}%）/ 100)）
+                      </>
+                    ) : (
+                      <>
+                        最後一隻 <b>{unitLabel(wishChainLastUnit)}</b>：面板速度{" "}
+                        <b className="gold">{wishChainCfg.anchorValue}</b> + 速度加成 +{wishChainLastBonus}（ceil(基礎{" "}
+                        {wishChainLastBaseSpd} ×（建築 {Math.max(0, deck.towerSpd)}%＋隊長 {leaderPctFor(wishChainLastMonster)}%）/
+                        100)）→ 戰鬥速度下限{" "}
+                        <b className="gold">
+                          {wishChainCfg.anchorValue > 0 ? wishChainCfg.anchorValue + wishChainLastBonus : "未設定"}
+                        </b>
+                      </>
+                    )
+                  ) : (
+                    <>戰鬥速度＝面板速度＋ceil(基礎速度 ×（速度建築%＋速度隊長技%）/ 100)；目前尚未有可排入速度鏈的魔靈。</>
+                  )}
+                </div>
+                {wishChainOrderIds.length === 0 ? (
+                  <div className="tiny dim">
+                    還沒有任何已設定的魔靈可排入速度鏈：先點魔靈圖示，在「配裝條件」分頁設定並儲存，魔靈就會自動接在速度鏈後面。
+                  </div>
+                ) : (
+                  <div className="rta-wish-chain-list">
+                    {wishChainOrderIds.map((id, i) => {
+                      const unit = unitOf(id);
+                      const monster = monsterOfUnit(unit);
+                      if (!unit || !monster) return null;
+                      const baseSpd = baseStats(monster, unit.stars, unit.level).spd;
+                      const bonus = wishBattleBonusOf(unit, monster);
+                      const isLast = i === wishChainOrderIds.length - 1;
+                      return (
+                        <div key={id} className={`rta-wish-chain-row ${isLast ? "last" : ""}`}>
+                          <span className="rta-wish-chain-rank">{i + 1}</span>
+                          <MonsterIcon id={monster.id} size={22} />
+                          <span className="rta-wish-chain-name">
+                            {unitLabel(unit)}
+                            {isLast && <span className="chip gold rta-wish-chain-last">最後一隻</span>}
+                          </span>
+                          <span className="tiny dim rta-wish-chain-meta">
+                            基礎 {baseSpd} · 加成 +{bonus}
+                            {isLast && wishChainLastPanelMin > 0 ? ` · 面板 ≥ ${wishChainLastPanelMin}（戰鬥 ≥ ${wishChainLastBattleMin}）` : ""}
+                          </span>
+                          <span className="row rta-wish-chain-moves" style={{ gap: 2 }}>
+                            <button
+                              type="button"
+                              className="rta-wish-chain-move"
+                              disabled={i === 0}
+                              onClick={() => moveWishChainUnit(i, -1)}
+                              title="往前（更快）"
+                            >
+                              <ArrowUp size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="rta-wish-chain-move"
+                              disabled={isLast}
+                              onClick={() => moveWishChainUnit(i, 1)}
+                              title="往後（更慢）"
+                            >
+                              <ArrowDown size={11} />
+                            </button>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
           {(wishError || wishPlan || configuredWishCount > 0) && (
             <div className="rta-wish-results col" style={{ gap: 8, marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line-soft)" }}>
               {wishError && (
@@ -2334,6 +2615,96 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                       {wishPlan.warnings.map((warning, i) => (
                         <div key={i}>⚠ {warning}</div>
                       ))}
+                    </div>
+                  )}
+                  {wishPlan.speedChain && (
+                    <div className="rta-wish-chain-result col" style={{ gap: 6 }}>
+                      <div className="row between wrap" style={{ gap: 6 }}>
+                        <div className="card-title" style={{ fontSize: 12.5 }}>
+                          <ListOrdered size={12} className="gold" style={{ verticalAlign: -2, marginRight: 4 }} />
+                          速度鏈結果（戰鬥速度由快到慢）
+                        </div>
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          <span className={`chip ${wishPlan.speedChain.ok ? "green" : "gold"}`}>
+                            {wishPlan.speedChain.ok ? "✓ 速度鏈符合" : "⚠ 速度鏈未完全符合"}
+                          </span>
+                          <span className="chip muted">
+                            相鄰差距 {wishPlan.speedChain.gapMin}–{wishPlan.speedChain.gapMax}
+                          </span>
+                          {wishPlan.speedChain.lastPanelMin > 0 && (
+                            <span className="chip muted">
+                              最後一隻面板 ≥ {wishPlan.speedChain.lastPanelMin}（戰鬥速度 ≥{" "}
+                              {wishPlan.speedChain.lastBattleMin}）
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {wishPlan.speedChain.misses.length > 0 && (
+                        <div className="tiny gold rta-wish-chain-misses">
+                          {wishPlan.speedChain.misses.map((miss, i) => (
+                            <div key={i}>⚠ {miss}</div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="table-scroll">
+                        <table className="table rta-wish-chain-table">
+                          <thead>
+                            <tr>
+                              <th className="num">#</th>
+                              <th>魔靈</th>
+                              <th className="num">戰鬥速度</th>
+                              <th className="num">面板速度</th>
+                              <th className="num">加成</th>
+                              <th className="num">與下一隻差</th>
+                              <th>結果</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {wishPlan.speedChain.rows.map((row, i) => {
+                              const isLast = i === wishPlan.speedChain!.rows.length - 1;
+                              const panelMissing =
+                                isLast &&
+                                wishPlan.speedChain!.lastPanelMin > 0 &&
+                                row.panelSpd != null &&
+                                row.panelSpd < wishPlan.speedChain!.lastPanelMin;
+                              const rowBad =
+                                row.battleSpd == null || (!isLast && row.gapToNext != null && !row.gapOk) || panelMissing;
+                              let resultText: string;
+                              if (row.battleSpd == null) {
+                                resultText = "沒有可用配法";
+                              } else if (!isLast) {
+                                resultText =
+                                  row.gapToNext == null
+                                    ? "—"
+                                    : row.gapOk
+                                      ? "✓ 差距合格"
+                                      : `✕ 差距 ${row.gapToNext}（要求 ${wishPlan.speedChain!.gapMin}–${wishPlan.speedChain!.gapMax}）`;
+                              } else if (wishPlan.speedChain!.lastPanelMin > 0) {
+                                resultText = panelMissing
+                                  ? `✕ 面板低於 ${wishPlan.speedChain!.lastPanelMin}`
+                                  : "✓ 不低於下限";
+                              } else {
+                                resultText = "—";
+                              }
+                              return (
+                                <tr key={row.unitId} className={rowBad ? "rta-wish-chain-bad" : ""}>
+                                  <td className="num mono">{i + 1}</td>
+                                  <td>{row.name}</td>
+                                  <td className="num mono">
+                                    <b>{row.battleSpd == null ? "—" : row.battleSpd}</b>
+                                  </td>
+                                  <td className="num mono">{row.panelSpd == null ? "—" : row.panelSpd}</td>
+                                  <td className="num mono dim">+{row.bonus}</td>
+                                  <td className="num mono">{row.gapToNext == null ? "—" : row.gapToNext}</td>
+                                  <td className="tiny" style={{ color: rowBad ? "var(--red)" : "var(--green)" }}>
+                                    {resultText}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                   <div className="table-scroll">

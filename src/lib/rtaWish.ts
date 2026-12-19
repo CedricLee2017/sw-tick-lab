@@ -98,7 +98,66 @@ export interface RtaWishMissLayout {
   type: "layout";
   detail: string;
 }
-export type RtaWishMiss = RtaWishMissMin | RtaWishMissSub | RtaWishMissLayout;
+export interface RtaWishMissChain {
+  type: "chain";
+  detail: string;
+}
+export type RtaWishMiss = RtaWishMissMin | RtaWishMissSub | RtaWishMissLayout | RtaWishMissChain;
+
+/** 速度鏈設定：由快到慢的順序、相鄰戰鬥速度差範圍、最後一隻的速度下限 */
+export interface RtaWishSpeedChainConfig {
+  enabled: boolean;
+  /** 相鄰差距下限：0（可同速）或 1（不可同速） */
+  gapMin: number;
+  /** 相鄰差距上限（預設 2） */
+  gapMax: number;
+  /** 最後一隻的輸入方式：panel = 面板總速度；bonus = 符文附加速度（+） */
+  anchorMode: "panel" | "bonus";
+  /** 最後一隻的速度下限（依 anchorMode） */
+  anchorValue: number;
+  /** 速度鏈順序（unit id，由快到慢） */
+  order: number[];
+}
+
+export interface RtaWishSpeedChainOptions {
+  /** 由快到慢的 unit id 順序 */
+  order: number[];
+  gapMin: number;
+  gapMax: number;
+  /** 最後一隻的面板速度下限（0 = 不設） */
+  lastPanelMin: number;
+  /** 每隻的戰鬥速度附加量：ceil(基礎速度 ×（建築%＋隊長技%）/ 100) */
+  battleBonus: Record<number, number>;
+}
+
+export interface RtaWishPlanOptions {
+  speedChain?: RtaWishSpeedChainOptions;
+}
+
+export interface RtaWishSpeedChainRow {
+  unitId: number;
+  name: string;
+  /** 戰鬥速度（面板＋隊長／建築加成）；沒有可用配法時為 null */
+  battleSpd: number | null;
+  panelSpd: number | null;
+  bonus: number;
+  /** 與下一隻（更慢）的戰鬥速度差距；最後一隻為 null */
+  gapToNext: number | null;
+  gapOk: boolean;
+}
+
+export interface RtaWishSpeedChainResult {
+  enabled: boolean;
+  ok: boolean;
+  gapMin: number;
+  gapMax: number;
+  /** 最後一隻的面板速度下限 */
+  lastPanelMin: number;
+  /** 最後一隻的戰鬥速度下限（面板下限＋該隻加成） */
+  lastBattleMin: number;
+  misses: string[];
+  rows: RtaWishSpeedChainRow[];
+}
 
 export type RtaWishStatus = "ok" | "partial" | "impossible";
 
@@ -131,6 +190,8 @@ export interface RtaWishPlanResult {
   poolSize: number;
   elapsedMs: number;
   warnings: string[];
+  /** 有啟用速度鏈時才會回傳 */
+  speedChain?: RtaWishSpeedChainResult;
 }
 
 const clampInt = (value: unknown, min: number, max: number): number => {
@@ -138,6 +199,39 @@ const clampInt = (value: unknown, min: number, max: number): number => {
   if (!Number.isFinite(n)) return min;
   return Math.max(min, Math.min(max, Math.round(n)));
 };
+
+/** 建立預設的空白速度鏈設定（預設不啟用；差距 0–2；最後一隻以面板速度為準）。 */
+export function createEmptyRtaWishSpeedChain(): RtaWishSpeedChainConfig {
+  return { enabled: false, gapMin: 0, gapMax: 2, anchorMode: "panel", anchorValue: 0, order: [] };
+}
+
+/** 清理速度鏈設定（本機儲存讀取用）。 */
+export function cleanRtaWishSpeedChain(raw: unknown): RtaWishSpeedChainConfig {
+  const base = createEmptyRtaWishSpeedChain();
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Record<string, unknown>;
+  const gapMin = clampInt(r.gapMin, 0, 1);
+  let gapMax = clampInt(r.gapMax, 0, 10);
+  if (gapMax <= 0) gapMax = 2;
+  if (gapMax < gapMin) gapMax = gapMin;
+  const order = Array.isArray(r.order)
+    ? [
+        ...new Set(
+          (r.order as unknown[])
+            .map((v) => Math.round(Number(v)))
+            .filter((v) => Number.isInteger(v) && v !== 0),
+        ),
+      ]
+    : [];
+  return {
+    enabled: r.enabled === true,
+    gapMin,
+    gapMax,
+    anchorMode: r.anchorMode === "bonus" ? "bonus" : "panel",
+    anchorValue: clampInt(r.anchorValue, 0, 100_000),
+    order,
+  };
+}
 
 function pickSet(value: unknown, valid: Set<number>): number {
   const n = Math.round(Number(value));
@@ -364,6 +458,10 @@ interface UnitCtx {
   seedBuild: BuildEval | null;
   layoutError: string | null;
   scarcity: number;
+  /** 戰鬥速度附加量：ceil(基礎速度 ×（速度建築%＋隊長技%）/ 100) */
+  battleBonus: number;
+  /** 速度鏈用：每個位置依速度貢獻「最快／最慢交錯」排序的候選（只在啟用速度鏈時建立） */
+  speedCands: number[][];
 }
 
 interface BeamState {
@@ -611,14 +709,20 @@ const SLOT_ORDER = [2, 4, 6, 1, 3, 5];
  * 同時為多隻魔靈解決配裝條件。
  * @param unitIds 要納入考慮的魔靈（依常用魔靈池順序）；只有「啟用且有設定條件」的會進入結果。
  * @param wishes unitId → 條件
+ * @param options 速度鏈等額外條件
  */
 export function planRtaWishes(
   account: Account,
   monsters: ReadonlyMap<number, Monster>,
   unitIds: number[],
   wishes: Record<number, RtaUnitWish>,
+  options: RtaWishPlanOptions = {},
 ): RtaWishPlanResult {
   const t0 = Date.now();
+  const rawChain = options.speedChain;
+  const chainOpt =
+    rawChain && Array.isArray(rawChain.order) && rawChain.order.length > 0 ? rawChain : undefined;
+  const chainRequested = !!chainOpt;
   const pool = buildPool(account);
   if (pool.size === 0) throw new Error("存檔中找不到可用的符文。");
   const unitMap = new Map(account.units.map((u) => [u.id, u]));
@@ -668,6 +772,8 @@ export function planRtaWishes(
       seedBuild: null,
       layoutError: null,
       scarcity: 0,
+      battleBonus: chainOpt?.battleBonus?.[unitId] ?? 0,
+      speedCands: [Array(0), [], [], [], [], [], []],
     });
   }
   if (contexts.length === 0) {
@@ -711,6 +817,7 @@ export function planRtaWishes(
     ctx.scan = [Array(0), [], [], [], [], [], []];
     ctx.statCands = [null, null, null, null, null, null, null];
     ctx.subCands = [null, null, null, null, null, null, null];
+    ctx.speedCands = [Array(0), [], [], [], [], [], []];
 
     // 候選符文與排序：依「對下限的幫助＋加權副屬性＋符文分數」排序
     const contribOf = (ri: number, k: number): number => {
@@ -756,6 +863,11 @@ export function planRtaWishes(
       list.sort((x, y) => (rank.get(y) ?? 0) - (rank.get(x) ?? 0));
       ctx.sorted[slot] = list;
 
+      if (chainRequested) {
+        // 速度鏈需要各種速度的符文（快、中、慢）都能進入候選：依速度排序存起來，取用時等距抽樣
+        ctx.speedCands[slot] = list.slice().sort((x, y) => pool.acc[y * VEC + 6] - pool.acc[x * VEC + 6]);
+      }
+
       if (ctx.minKeys.length > 0) {
         const statArrays: number[][] = [];
         for (const k of ctx.minKeys) {
@@ -792,7 +904,7 @@ export function planRtaWishes(
         scan.push(ri);
         seen.add(ri);
       }
-      const addExtras = (arr: number[] | undefined) => {
+      const addExtras = (arr: number[] | undefined, count = E_SCAN) => {
         if (!arr) return;
         let added = 0;
         for (const ri of arr) {
@@ -800,11 +912,20 @@ export function planRtaWishes(
           seen.add(ri);
           scan.push(ri);
           added++;
-          if (added >= E_SCAN) break;
+          if (added >= count) break;
         }
       };
       for (const k of ctx.minKeys) addExtras(ctx.statCands[slot]?.[k]);
       for (const k of ctx.mustSubs) addExtras(ctx.subCands[slot]?.[k]);
+      if (chainRequested) {
+        // 速度候選：在速度排序清單中等距抽 14 個，涵蓋快、中、慢
+        const sp = stridedPicks(ctx.speedCands[slot], 14);
+        for (const ri of sp) {
+          if (seen.has(ri)) continue;
+          seen.add(ri);
+          scan.push(ri);
+        }
+      }
       ctx.scan[slot] = scan;
     }
     // scarcity：候選越少越優先
@@ -940,6 +1061,27 @@ export function planRtaWishes(
     lists: number[][]; // slot 1..6
   }
 
+  /** 從陣列中等距挑 count 個元素（涵蓋頭尾與中間）。 */
+  function stridedPicks(arr: number[], count: number): number[] {
+    const n = arr.length;
+    if (n === 0) return [];
+    const want = Math.min(n, count);
+    if (want === 1) return [arr[0]];
+    const out: number[] = [];
+    let last = -1;
+    for (let j = 0; j < want; j++) {
+      const idx = Math.round((j * (n - 1)) / (want - 1));
+      if (idx !== last) out.push(arr[idx]);
+      last = idx;
+    }
+    return out;
+  }
+
+  interface SearchOptions {
+    /** 速度鏈引導：回傳這個 build 的 chain 目標加分（objective raw soft 尺度，套用於候選排序） */
+    chainValue?: (panelSpd: number, battleSpd: number) => number;
+  }
+
   /** 依指定品質，從可用（holder[ri] === -1）的符文中挑出每個位置要搜尋的候選。 */
   function trimCandidates(ctx: UnitCtx, holder: Int32Array, K: number, E: number): TrimResult {
     const lists: number[][] = [];
@@ -953,7 +1095,7 @@ export function planRtaWishes(
         if (out.length >= K) break;
       }
       if (E > 0) {
-        const addExtra = (arr: number[] | undefined | null) => {
+        const addExtra = (arr: number[] | undefined | null, count = E) => {
           if (!arr) return;
           let added = 0;
           for (const ri of arr) {
@@ -961,11 +1103,19 @@ export function planRtaWishes(
             seen.add(ri);
             out.push(ri);
             added++;
-            if (added >= E) break;
+            if (added >= count) break;
           }
         };
         for (const k of ctx.minKeys) addExtra(ctx.statCands[slot]?.[k]);
         for (const k of ctx.mustSubs) addExtra(ctx.subCands[slot]?.[k]);
+        if (chainRequested) {
+          // 速度鏈：等距抽 16 個不同速度的符文，讓 Beam 能湊出落在目標速度附近的組合
+          for (const ri of stridedPicks(ctx.speedCands[slot], 16)) {
+            if (holder[ri] !== -1 || seen.has(ri)) continue;
+            seen.add(ri);
+            out.push(ri);
+          }
+        }
       }
       lists.push(out);
     }
@@ -977,12 +1127,32 @@ export function planRtaWishes(
     ctx: UnitCtx,
     holder: Int32Array,
     quality: "full" | "fast",
+    opts?: SearchOptions,
   ): BuildEval | null {
-    const K = quality === "full" ? 32 : 22;
+    const chainValue = opts?.chainValue;
+    const K = quality === "full" ? 32 : chainValue ? 26 : 22;
     const E = quality === "full" ? 5 : 3;
-    const W = quality === "full" ? 56 : 30;
+    const W = quality === "full" ? 56 : chainValue ? 42 : 30;
     const { lists } = trimCandidates(ctx, holder, K, E);
     for (let i = 0; i < 6; i++) if (lists[i].length === 0) return null;
+
+    // 速度鏈引導：用每個位置候選符文平均提供多少速，估算部分組合完成後的總速度
+    const remainingAvg: number[] = new Array(7).fill(0);
+    if (chainValue) {
+      const avgBySlot: number[] = new Array(6).fill(0);
+      for (let slot = 0; slot < 6; slot++) {
+        const list = lists[slot];
+        let sum = 0;
+        for (const ri of list) sum += pool.acc[ri * VEC + 6];
+        avgBySlot[slot] = list.length > 0 ? sum / list.length : 0;
+      }
+      for (let d = 5; d >= 0; d--) remainingAvg[d] = remainingAvg[d + 1] + avgBySlot[SLOT_ORDER[d] - 1];
+    }
+    const projectedValue = (acc: ArrayLike<number>, depth: number): number => {
+      if (!chainValue) return 0;
+      const panel = ctx.base.spd + ctx.baseVec[6] + acc[6] + remainingAvg[depth];
+      return chainValue(panel, panel + ctx.battleBonus);
+    };
 
     const zeroAcc = new Float64Array(VEC);
     const zeroSub = new Float64Array(WKEYS.length);
@@ -994,10 +1164,11 @@ export function planRtaWishes(
         subTotals: zeroSub,
         mask: 0,
         scoreSum: 0,
-        value: partialValue(ctx, zeroAcc, zeroSub, 0, 0),
+        value: partialValue(ctx, zeroAcc, zeroSub, 0, 0) + projectedValue(zeroAcc, 0),
       },
     ];
 
+    let depth = 0;
     for (const slotNum of SLOT_ORDER) {
       const slot = slotNum - 1;
       const list = lists[slot];
@@ -1014,12 +1185,13 @@ export function planRtaWishes(
           const scoreSum = state.scoreSum + pool.score[ri];
           const idxs = new Int32Array(state.idxs);
           idxs[slot] = ri;
-          const value = partialValue(ctx, acc, subTotals, mask, scoreSum);
+          const value = partialValue(ctx, acc, subTotals, mask, scoreSum) + projectedValue(acc, depth + 1);
           next.push({ idxs, acc, subTotals, mask, scoreSum, value });
         }
       }
       next.sort((a, b) => b.value - a.value);
       beam = next.slice(0, W);
+      depth++;
     }
 
     // 葉節點：用完整評估（含動態套裝加成）挑最佳
@@ -1028,7 +1200,10 @@ export function planRtaWishes(
     for (const state of beam) {
       if (state.idxs.some((v) => v < 0)) continue;
       const ev = evalRunes(ctx, state.idxs);
-      const value = -LOSS_W_SEARCH * ev.loss + ev.soft;
+      const value =
+        -LOSS_W_SEARCH * ev.loss +
+        ev.soft +
+        (chainValue ? chainValue(ev.stats.spd, ev.stats.spd + ctx.battleBonus) : 0);
       if (value > bestValue) {
         bestValue = value;
         best = ev;
@@ -1168,6 +1343,169 @@ export function planRtaWishes(
   const current: (BuildEval | null)[] = contexts.map(() => null);
   const objValue = (ctx: UnitCtx, ev: BuildEval): number => -LOSS_W_OBJ * ev.loss + ev.soft / Math.max(1e-9, ctx.indepSoft);
 
+  // ── 速度鏈（戰鬥速度，由快到慢的順序；相鄰差距 gapMin–gapMax；最後一隻面板速度下限）──
+  const ctxByUnitId = new Map<number, number>();
+  contexts.forEach((ctx, i) => ctxByUnitId.set(ctx.unitId, i));
+  const chainAll: number[] = [];
+  for (const id of chainOpt?.order ?? []) {
+    const ci = ctxByUnitId.get(id);
+    if (ci != null && !chainAll.includes(ci)) chainAll.push(ci);
+  }
+  const chainEnabled = !!chainOpt && chainAll.length > 0;
+  const chainGapMin = chainEnabled ? Math.max(0, Math.round(chainOpt?.gapMin ?? 0)) : 0;
+  const chainGapMax = chainEnabled ? Math.max(chainGapMin, Math.round(chainOpt?.gapMax ?? 2)) : 2;
+  const chainLastPanelMin = chainEnabled ? Math.max(0, Math.round(chainOpt?.lastPanelMin ?? 0)) : 0;
+  const chainAnchorApplies = chainEnabled && chainLastPanelMin > 0;
+  const chainPosOf = new Map<number, number>();
+  chainAll.forEach((ci, pos) => chainPosOf.set(ci, pos));
+  if (chainEnabled) {
+    const missingCount = feasible.filter((ctx) => !chainPosOf.has(idxOfCtx.get(ctx) as number)).length;
+    if (missingCount > 0) {
+      warnings.push(`速度鏈順序漏了 ${missingCount} 隻已設定魔靈，這些魔靈這次不套用速度鏈條件。`);
+    }
+  }
+  const gapViolation = (diff: number): number =>
+    diff < chainGapMin ? chainGapMin - diff : diff > chainGapMax ? diff - chainGapMax : 0;
+  const battleOf = (ci: number, ev: BuildEval | null | undefined): number | null =>
+    ev ? ev.stats.spd + contexts[ci].battleBonus : null;
+  /** 目前（可覆寫指定幾隻）整條速度鏈的違反點數：相鄰差距超出 + 最後一隻面板不足 */
+  const chainViolationPoints = (overrides?: Map<number, BuildEval | null>): number => {
+    if (!chainEnabled) return 0;
+    const speedAt = (ci: number): number | null => {
+      if (overrides && overrides.has(ci)) return battleOf(ci, overrides.get(ci) ?? null);
+      return battleOf(ci, current[ci]);
+    };
+    let points = 0;
+    for (let pos = 0; pos + 1 < chainAll.length; pos++) {
+      const a = speedAt(chainAll[pos]);
+      const b = speedAt(chainAll[pos + 1]);
+      if (a != null && b != null) points += gapViolation(a - b);
+    }
+    if (chainAnchorApplies) {
+      const lastCi = chainAll[chainAll.length - 1];
+      const ev = overrides && overrides.has(lastCi) ? overrides.get(lastCi) ?? null : current[lastCi];
+      if (ev) points += Math.max(0, chainLastPanelMin - ev.stats.spd);
+    }
+    return points;
+  };
+  /** 速度鏈在 objective 裡的損失（1 點速度 = 0.01 loss，和 1% 面板下限缺口同權） */
+  const chainPenalty = (overrides?: Map<number, BuildEval | null>): number => chainViolationPoints(overrides) / 100;
+
+  // 速度鏈目標速度：用「由快到慢每級差 1 速（若規則允許）」排出整齊的目標，
+  // 目標最後一隻至少要達到錨定下限，且每隻目標不能低於牠們自然能配到的最低速度。
+  const chainTargetGap = chainEnabled
+    ? Math.min(chainGapMax, Math.max(chainGapMin, chainGapMax >= 1 ? 1 : 0))
+    : 0;
+  const chainTargetPanelSpeed: number[] = new Array<number>(contexts.length).fill(0);
+  if (chainEnabled) {
+    const offsets = chainAll.map((_, pos) => (chainAll.length - 1 - pos) * chainTargetGap);
+    const lastCi = chainAll[chainAll.length - 1];
+    let lastBattleTarget = chainAnchorApplies ? chainLastPanelMin + contexts[lastCi].battleBonus : 0;
+    chainAll.forEach((ci, pos) => {
+      const ctx = contexts[ci];
+      let minFlat = 0;
+      let naturalOk = true;
+      for (let slot = 1; slot <= 6; slot++) {
+        const list = ctx.sorted[slot];
+        if (!list || list.length === 0) {
+          naturalOk = false;
+          break;
+        }
+        let minv = Infinity;
+        for (const ri of list) {
+          const sp = pool.acc[ri * VEC + 6];
+          if (sp < minv) minv = sp;
+        }
+        if (minv !== Infinity) minFlat += minv;
+      }
+      const naturalMinBattle = naturalOk
+        ? ctx.base.spd + ctx.baseVec[6] + minFlat + ctx.battleBonus
+        : ctx.base.spd + ctx.battleBonus;
+      const condMinBattle = ctx.mins[0] > 0 ? ctx.mins[0] + ctx.battleBonus : 0;
+      const needLast = Math.max(naturalMinBattle, condMinBattle) - offsets[pos];
+      if (needLast > lastBattleTarget) lastBattleTarget = needLast;
+    });
+    chainAll.forEach((ci, pos) => {
+      const targetPanel = Math.round(lastBattleTarget + offsets[pos] - contexts[ci].battleBonus);
+      chainTargetPanelSpeed[ci] = targetPanel;
+    });
+  }
+  const chainTargetDeviation = (overrides?: Map<number, BuildEval | null>): number => {
+    if (!chainEnabled) return 0;
+    let dev = 0;
+    for (const ci of chainAll) {
+      const target = chainTargetPanelSpeed[ci];
+      if (!(target > 0)) continue;
+      const ev = overrides && overrides.has(ci) ? overrides.get(ci) ?? null : current[ci];
+      if (ev) dev += Math.abs(ev.stats.spd - target);
+    }
+    return dev;
+  };
+  let chainTargetWeight = 1;
+  /** 速度鏈總損失＝實際相鄰差距違反 + 偏離目標速度（第一階段用目標引導；第二階段只看實際差距） */
+  const chainObjectiveLoss = (overrides?: Map<number, BuildEval | null>): number =>
+    chainPenalty(overrides) + (chainTargetWeight * chainTargetDeviation(overrides)) / 100;
+
+  /**
+   * 由慢到快逐一對齊：先讓最後一隻達到下限（或維持目前速度），再往前每一隻都對齊「下一隻目前戰鬥速度 + gapMin」。
+   * 這樣只靠單隻移動修不好的「同速鏈」可以整段往後推移，不會兩邊差距互相抵銷而卡住。
+   */
+  const alignChainBackward = (): boolean => {
+    let anyChanged = false;
+    chainTargetWeight = 1;
+    for (let pos = chainAll.length - 1; pos >= 0; pos--) {
+      if (Date.now() > deadline) break;
+      const ci = chainAll[pos];
+      const ctx = contexts[ci];
+      if (!ctx.standaloneOk || !current[ci]) continue;
+      let targetBattle: number | null = null;
+      if (pos === chainAll.length - 1) {
+        if (chainAnchorApplies) targetBattle = chainLastPanelMin + ctx.battleBonus;
+        else targetBattle = battleOf(ci, current[ci]);
+      } else {
+        const nextBattle = battleOf(chainAll[pos + 1], current[chainAll[pos + 1]]);
+        if (nextBattle != null) targetBattle = nextBattle + chainGapMin;
+      }
+      if (targetBattle == null) continue;
+      chainTargetPanelSpeed[ci] = Math.max(0, Math.round(targetBattle - ctx.battleBonus));
+      if (rebuildUnit(ci)) anyChanged = true;
+    }
+    return anyChanged;
+  };
+
+  /** 給 searchBuild 的速度鏈引導：相對於目前這隻的舊配裝，新配裝在速度鏈上改善多少 */
+  const makeChainValueFor = (ci: number): ((panelSpd: number, battleSpd: number) => number) | undefined => {
+    if (!chainEnabled) return undefined;
+    const pos = chainPosOf.get(ci);
+    if (pos == null) return undefined;
+    const curEv = current[ci];
+    const curBattle = battleOf(ci, curEv);
+    const curPanel = curEv ? curEv.stats.spd : null;
+    const targetPanel = chainTargetPanelSpeed[ci] || 0;
+    const prevBattle = pos > 0 ? battleOf(chainAll[pos - 1], current[chainAll[pos - 1]]) : null;
+    const nextBattle = pos + 1 < chainAll.length ? battleOf(chainAll[pos + 1], current[chainAll[pos + 1]]) : null;
+    let before = 0;
+    if (prevBattle != null && curBattle != null) before += gapViolation(prevBattle - curBattle);
+    if (nextBattle != null && curBattle != null) before += gapViolation(curBattle - nextBattle);
+    if (chainAnchorApplies && pos === chainAll.length - 1 && curPanel != null) {
+      before += Math.max(0, chainLastPanelMin - curPanel);
+    }
+    if (targetPanel > 0 && curPanel != null) before += chainTargetWeight * Math.abs(curPanel - targetPanel);
+    const scale = LOSS_W_OBJ * Math.max(1e-9, contexts[ci].indepSoft);
+    const isLast = pos === chainAll.length - 1;
+    return (panelSpd: number, battleSpd: number) => {
+      let after = 0;
+      if (prevBattle != null) after += gapViolation(prevBattle - battleSpd);
+      if (nextBattle != null) after += gapViolation(battleSpd - nextBattle);
+      if (chainAnchorApplies && isLast) after += Math.max(0, chainLastPanelMin - panelSpd);
+      if (targetPanel > 0) after += chainTargetWeight * Math.abs(panelSpd - targetPanel);
+      return -scale * ((after - before) / 100);
+    };
+  };
+  /** 同一隻兩個候選的總分（含速度鏈） */
+  const scoreWithChain = (ci: number, ev: BuildEval): number =>
+    objValue(contexts[ci], ev) - LOSS_W_OBJ * chainObjectiveLoss(new Map([[ci, ev]]));
+
   const assignRunes = (ci: number, ev: BuildEval) => {
     for (const ri of ev.runeIdxs) holder[ri] = ci;
   };
@@ -1192,10 +1530,11 @@ export function planRtaWishes(
   for (const ctx of feasible) {
     const ci = idxOfCtx.get(ctx) as number;
     if (assignedSeed.has(ci)) continue;
-    let build = searchBuild(ctx, holder, "fast");
+    const chainValue = makeChainValueFor(ci);
+    let build = searchBuild(ctx, holder, "fast", chainValue ? { chainValue } : undefined);
     if (ctx.seedIdx && ctx.seedIdx.every((ri) => holder[ri] === -1)) {
       const seed = evalRunes(ctx, ctx.seedIdx);
-      if (!build || objValue(ctx, seed) > objValue(ctx, build)) build = seed;
+      if (!build || scoreWithChain(ci, seed) > scoreWithChain(ci, build)) build = seed;
     }
     if (build) {
       current[ci] = build;
@@ -1211,7 +1550,7 @@ export function planRtaWishes(
     if (mains && !mains.has(pool.mainT[ri])) return false;
     return true;
   };
-  const timeBudget = contexts.length > 40 ? 6000 : 3500;
+  const timeBudget = chainEnabled ? (contexts.length > 40 ? 9000 : 6000) : contexts.length > 40 ? 6000 : 3500;
   const deadline = t0 + timeBudget;
 
   /** 放掉單位的符文重新搜尋，變好就採用。 */
@@ -1219,15 +1558,26 @@ export function planRtaWishes(
     const ctx = contexts[ci];
     const cur = current[ci];
     releaseRunes(ci);
-    let cand = searchBuild(ctx, holder, "fast");
+    const chainValue = makeChainValueFor(ci);
+    let cand = searchBuild(ctx, holder, "fast", chainValue ? { chainValue } : undefined);
     if (ctx.seedIdx && ctx.seedIdx.every((ri) => holder[ri] === -1)) {
       const seed = evalRunes(ctx, ctx.seedIdx);
-      if (!cand || objValue(ctx, seed) > objValue(ctx, cand)) cand = seed;
+      if (!cand || scoreWithChain(ci, seed) > scoreWithChain(ci, cand)) cand = seed;
     }
-    if (cand && (!cur || objValue(ctx, cand) > objValue(ctx, cur) + EPS)) {
-      current[ci] = cand;
-      assignRunes(ci, cand);
-      return true;
+    if (cand) {
+      if (!cur) {
+        current[ci] = cand;
+        assignRunes(ci, cand);
+        return true;
+      }
+      const beforeChain = chainObjectiveLoss();
+      const afterChain = chainObjectiveLoss(new Map([[ci, cand]]));
+      const delta = objValue(ctx, cand) - objValue(ctx, cur) - LOSS_W_OBJ * (afterChain - beforeChain);
+      if (delta > EPS) {
+        current[ci] = cand;
+        assignRunes(ci, cand);
+        return true;
+      }
     }
     if (cur) assignRunes(ci, cur);
     return false;
@@ -1245,6 +1595,7 @@ export function planRtaWishes(
         const r1 = cur.runeIdxs[slot - 1];
         let best: { delta: number; type: "replace" | "swap"; r2: number; h: number; newU: BuildEval; newH?: BuildEval } | null = null;
         const curObj = objValue(ctx, cur);
+        const baseChain = chainObjectiveLoss();
         for (const r2 of ctx.scan[slot]) {
           if (r2 === r1) continue;
           const h = holder[r2];
@@ -1252,7 +1603,8 @@ export function planRtaWishes(
             const idxs = cur.runeIdxs.slice();
             idxs[slot - 1] = r2;
             const ev = evalRunes(ctx, idxs);
-            const delta = objValue(ctx, ev) - curObj;
+            const delta =
+              objValue(ctx, ev) - curObj - LOSS_W_OBJ * (chainObjectiveLoss(new Map([[ci, ev]])) - baseChain);
             if (delta > EPS && delta > (best?.delta ?? 0)) best = { delta, type: "replace", r2, h, newU: ev };
           } else if (h !== ci) {
             const ctxH = contexts[h];
@@ -1267,7 +1619,9 @@ export function planRtaWishes(
             idxsH[slot - 1] = r1;
             const evU = evalRunes(ctx, idxsU);
             const evH = evalRunes(ctxH, idxsH);
-            const delta = objValue(ctx, evU) - curObj + objValue(ctxH, evH) - objValue(ctxH, curH);
+            const chainDelta = chainObjectiveLoss(new Map<number, BuildEval | null>([[ci, evU], [h, evH]])) - baseChain;
+            const delta =
+              objValue(ctx, evU) - curObj + objValue(ctxH, evH) - objValue(ctxH, curH) - LOSS_W_OBJ * chainDelta;
             if (delta > EPS && delta > (best?.delta ?? 0)) best = { delta, type: "swap", r2, h, newU: evU, newH: evH };
           }
         }
@@ -1290,16 +1644,63 @@ export function planRtaWishes(
   };
 
   // 先全身重建一次，再做替換／互換直到穩定，最後再重建一次
-  for (const ctx of feasible) {
-    if (Date.now() > deadline) break;
-    rebuildUnit(idxOfCtx.get(ctx) as number);
-  }
-  for (let round = 0; round < 8 && Date.now() < deadline; round++) {
-    if (!sweepSlots()) break;
-  }
-  for (const ctx of feasible) {
-    if (Date.now() > deadline) break;
-    rebuildUnit(idxOfCtx.get(ctx) as number);
+  if (chainEnabled) {
+    // 第一階段：用「由快到慢每級差 1 速」的目標速度引導全部魔靈對齊
+    for (let round = 0; round < 10 && Date.now() < deadline; round++) {
+      let changed = false;
+      for (const ctx of feasible) {
+        if (Date.now() > deadline) break;
+        if (rebuildUnit(idxOfCtx.get(ctx) as number)) changed = true;
+      }
+      if (Date.now() > deadline) break;
+      if (sweepSlots()) changed = true;
+      if (!changed) break;
+    }
+    // 第二階段：由慢到快重新對齊整條鏈（處理單隻移動修不好的整段同速／差 1 卡住）
+    for (let round = 0; round < 4 && Date.now() < deadline; round++) {
+      const changed = alignChainBackward();
+      if (Date.now() < deadline) sweepSlots();
+      if (chainViolationPoints() === 0 || !changed) break;
+    }
+    // 第三階段：拿掉目標偏差的引導，只修正實際相鄰差距違反與最後一隻下限
+    if (chainViolationPoints() > 0 && Date.now() < deadline) {
+      chainTargetWeight = 0;
+      for (let round = 0; round < 8 && Date.now() < deadline; round++) {
+        const affected = new Set<number>();
+        for (let pos = 0; pos + 1 < chainAll.length; pos++) {
+          const a = battleOf(chainAll[pos], current[chainAll[pos]]);
+          const b = battleOf(chainAll[pos + 1], current[chainAll[pos + 1]]);
+          if (a != null && b != null && gapViolation(a - b) > 0) {
+            affected.add(chainAll[pos]);
+            affected.add(chainAll[pos + 1]);
+          }
+        }
+        const lastCi = chainAll[chainAll.length - 1];
+        const lastEv = current[lastCi];
+        if (chainAnchorApplies && lastEv && lastEv.stats.spd < chainLastPanelMin) affected.add(lastCi);
+        let changed = false;
+        for (const ci of affected) {
+          if (Date.now() > deadline) break;
+          if (rebuildUnit(ci)) changed = true;
+        }
+        if (Date.now() > deadline) break;
+        if (sweepSlots()) changed = true;
+        if (chainViolationPoints() === 0) break;
+        if (!changed) break;
+      }
+    }
+  } else {
+    for (const ctx of feasible) {
+      if (Date.now() > deadline) break;
+      rebuildUnit(idxOfCtx.get(ctx) as number);
+    }
+    for (let round = 0; round < 8 && Date.now() < deadline; round++) {
+      if (!sweepSlots()) break;
+    }
+    for (const ctx of feasible) {
+      if (Date.now() > deadline) break;
+      rebuildUnit(idxOfCtx.get(ctx) as number);
+    }
   }
   if (Date.now() > deadline) warnings.push("計算時間已達上限，結果為目前為止的最佳配法。");
 
@@ -1378,6 +1779,89 @@ export function planRtaWishes(
     };
   });
 
+  // ── 速度鏈最終驗證（戰鬥速度順序、相鄰差距、最後一隻面板下限）──
+  let speedChainResult: RtaWishSpeedChainResult | undefined;
+  if (chainEnabled) {
+    const chainMisses: string[] = [];
+    const unitChainMisses = new Map<number, string[]>();
+    const addUnitChainMiss = (ci: number, text: string) => {
+      const arr = unitChainMisses.get(ci) ?? [];
+      if (!arr.includes(text)) arr.push(text);
+      unitChainMisses.set(ci, arr);
+    };
+    const rows: RtaWishSpeedChainRow[] = chainAll.map((ci, pos) => {
+      const ctx = contexts[ci];
+      const res = units[ci];
+      const panelSpd = res.stats ? res.stats.spd : null;
+      const battleSpd = panelSpd != null ? panelSpd + ctx.battleBonus : null;
+      if (battleSpd == null) {
+        chainMisses.push(`第 ${pos + 1} 隻「${ctx.name}」沒有可用配法，無法計算戰鬥速度。`);
+      }
+      return {
+        unitId: ctx.unitId,
+        name: ctx.name,
+        battleSpd,
+        panelSpd,
+        bonus: ctx.battleBonus,
+        gapToNext: null,
+        gapOk: true,
+      };
+    });
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (i + 1 < rows.length) {
+        const next = rows[i + 1];
+        if (row.battleSpd != null && next.battleSpd != null) {
+          const diff = row.battleSpd - next.battleSpd;
+          row.gapToNext = diff;
+          row.gapOk = diff >= chainGapMin && diff <= chainGapMax;
+          if (!row.gapOk) {
+            const rangeText = `${chainGapMin}–${chainGapMax}`;
+            chainMisses.push(
+              `第 ${i + 1} 隻「${row.name}」與第 ${i + 2} 隻「${next.name}」戰鬥速度差 ${diff}（要求 ${rangeText}）`,
+            );
+            addUnitChainMiss(
+              chainAll[i],
+              `與第 ${i + 2} 隻「${next.name}」戰鬥速度差 ${diff}（要求 ${rangeText}）`,
+            );
+            addUnitChainMiss(
+              chainAll[i + 1],
+              `與第 ${i + 1} 隻「${row.name}」戰鬥速度差 ${diff}（要求 ${rangeText}）`,
+            );
+          }
+        } else {
+          row.gapOk = false;
+        }
+      }
+    }
+    const lastPos = rows.length - 1;
+    const lastBonus = contexts[chainAll[lastPos]].battleBonus;
+    const lastBattleMin = chainLastPanelMin > 0 ? chainLastPanelMin + lastBonus : 0;
+    if (chainLastPanelMin > 0) {
+      const lastRow = rows[lastPos];
+      if (lastRow.panelSpd != null && lastRow.panelSpd < chainLastPanelMin) {
+        const msg = `最後一隻面板速度 ${lastRow.panelSpd} 低於下限 ${chainLastPanelMin}（戰鬥速度 ${lastRow.battleSpd} 低於 ${lastBattleMin}）`;
+        chainMisses.push(`第 ${lastPos + 1} 隻「${lastRow.name}」${msg}`);
+        addUnitChainMiss(chainAll[lastPos], msg);
+      }
+    }
+    for (const [ci, details] of unitChainMisses) {
+      const res = units[ci];
+      for (const detail of details) res.misses.push({ type: "chain", detail });
+      if (res.status === "ok") res.status = "partial";
+    }
+    speedChainResult = {
+      enabled: true,
+      ok: chainMisses.length === 0 && rows.every((r) => r.battleSpd != null),
+      gapMin: chainGapMin,
+      gapMax: chainGapMax,
+      lastPanelMin: chainLastPanelMin,
+      lastBattleMin,
+      misses: chainMisses,
+      rows,
+    };
+  }
+
   const okCount = units.filter((u) => u.status === "ok").length;
   const partialCount = units.filter((u) => u.status === "partial").length;
   const impossibleCount = units.filter((u) => u.status === "impossible").length;
@@ -1391,6 +1875,7 @@ export function planRtaWishes(
     poolSize: pool.size,
     elapsedMs: Date.now() - t0,
     warnings,
+    ...(speedChainResult ? { speedChain: speedChainResult } : {}),
   };
 }
 
