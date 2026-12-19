@@ -317,44 +317,92 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const syncKey = storageKey ? storageKey.slice(RTA_DECK_STORAGE_PREFIX.length) : "";
 
   const [library, setLibrary] = useState<RtaDeckLibrary>(() => createEmptyRtaDeckLibrary());
+  const libraryRef = useRef<RtaDeckLibrary>(library);
+  libraryRef.current = library;
   const loadedKey = useRef("");
   const skipSave = useRef(true);
   /** 已經成功讀過雲端清單的 storageKey（避免還沒讀完就先把本機資料蓋上雲端） */
   const [remoteReadyKey, setRemoteReadyKey] = useState("");
   const [deckNameEditing, setDeckNameEditing] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
+  /** 復原（Undo）歷史：每次本機操作前先存一份整個 Deck 清單快照（最多 25 步） */
+  const historyRef = useRef<{ label: string; library: RtaDeckLibrary }[]>([]);
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [lastUndoLabel, setLastUndoLabel] = useState("");
+  /** 復原後遞增，讓暫存摘要／視窗狀態跟著重設 */
+  const [restoreTick, setRestoreTick] = useState(0);
 
   const activeEntry = activeRtaDeckEntry(library);
   const deck: RtaDeckState = activeEntry ? activeEntry.deck : createEmptyDeck();
   const activeDeckId = activeEntry ? activeEntry.id : "";
 
+  /** 直接替換清單（載入、同步、復原用，不新增 undo 紀錄） */
+  const replaceLibrary = (next: RtaDeckLibrary) => {
+    libraryRef.current = next;
+    setLibrary(next);
+  };
+
+  const clearUndoHistory = () => {
+    historyRef.current = [];
+    setUndoDepth(0);
+    setLastUndoLabel("");
+  };
+
+  /** 所有本機修改都走這裡：先存快照再更新；undo = false 時只更新（例如載入存檔／雲端同步） */
+  const changeLibrary = (
+    updater: (prev: RtaDeckLibrary) => RtaDeckLibrary,
+    opts: { undo?: boolean; label?: string } = {},
+  ): RtaDeckLibrary => {
+    const prev = libraryRef.current;
+    const next = updater(prev);
+    if (next === prev) return prev;
+    if (opts.undo !== false) {
+      const label = opts.label ?? "編輯 RTA Deck";
+      historyRef.current = [...historyRef.current.slice(-24), { label, library: prev }];
+      setUndoDepth(historyRef.current.length);
+      setLastUndoLabel(label);
+    }
+    libraryRef.current = next;
+    setLibrary(next);
+    return next;
+  };
+
   /** 更新目前選中的 Deck（保持其他 Deck 不變）；外部用法與原本的 setDeck 相同 */
-  const setDeck = (updater: RtaDeckState | ((prev: RtaDeckState) => RtaDeckState)) => {
-    setLibrary((prev) => {
-      const entry = prev.decks.find((d) => d.id === prev.activeId) ?? prev.decks[0];
-      if (!entry) return prev;
-      const nextDeck =
-        typeof updater === "function" ? (updater as (p: RtaDeckState) => RtaDeckState)(entry.deck) : updater;
-      return {
-        ...prev,
-        decks: prev.decks.map((d) =>
-          d.id === entry.id ? { ...d, deck: nextDeck, updatedAt: Date.now() } : d,
-        ),
-      };
-    });
+  const setDeck = (
+    updater: RtaDeckState | ((prev: RtaDeckState) => RtaDeckState),
+    label = "編輯 RTA Deck",
+  ) => {
+    changeLibrary(
+      (prev) => {
+        const entry = prev.decks.find((d) => d.id === prev.activeId) ?? prev.decks[0];
+        if (!entry) return prev;
+        const nextDeck =
+          typeof updater === "function" ? (updater as (p: RtaDeckState) => RtaDeckState)(entry.deck) : updater;
+        if (nextDeck === entry.deck) return prev;
+        return {
+          ...prev,
+          decks: prev.decks.map((d) =>
+            d.id === entry.id ? { ...d, deck: nextDeck, updatedAt: Date.now() } : d,
+          ),
+        };
+      },
+      { undo: true, label },
+    );
   };
 
   // 帳號切換時重新載入該存檔的 RTA Deck 清單；同一個存檔的資料才不會混在一起
   useEffect(() => {
     if (!storageKey) {
       loadedKey.current = "";
-      setLibrary(createEmptyRtaDeckLibrary());
+      replaceLibrary(createEmptyRtaDeckLibrary());
       skipSave.current = true;
+      clearUndoHistory();
       return;
     }
     loadedKey.current = storageKey;
-    setLibrary(loadRtaDeckLibrary(storageKey));
+    replaceLibrary(loadRtaDeckLibrary(storageKey));
     skipSave.current = true;
+    clearUndoHistory();
   }, [storageKey]);
 
   useEffect(() => {
@@ -372,7 +420,8 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== watchKey || !loadedKey.current) return;
       skipSave.current = true;
-      setLibrary(loadRtaDeckLibrary(loadedKey.current));
+      replaceLibrary(loadRtaDeckLibrary(loadedKey.current));
+      clearUndoHistory();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -391,7 +440,14 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       try {
         const remote = await pullRtaDeckLibrary(syncKey);
         if (cancelled || loadedKey.current !== targetKey) return;
-        if (remote) setLibrary((prev) => mergeRtaDeckLibraries(prev, remote));
+        if (remote) {
+          const prev = libraryRef.current;
+          const merged = mergeRtaDeckLibraries(prev, remote);
+          if (JSON.stringify(merged) !== JSON.stringify(prev)) {
+            replaceLibrary(merged);
+            clearUndoHistory();
+          }
+        }
         setRemoteReadyKey(targetKey);
       } catch {
         // 未登入 / 離線 / 後端暫時不可用：維持只用本機資料，不覆蓋雲端
@@ -412,14 +468,51 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     return () => window.clearTimeout(timer);
   }, [library, syncKey, authUser?.id, remoteReadyKey, storageKey]);
 
-  const update = (fn: (prev: RtaDeckState) => RtaDeckState) => {
+  const update = (fn: (prev: RtaDeckState) => RtaDeckState, label = "編輯 RTA Deck") => {
     // 設定一改，舊的組合就不再對應目前的條件；先清掉避免誤用
     setCombos([]);
     setComboIndex(0);
     setComboPage(0);
     if (comboStorageKey) clearStoredCombos(comboStorageKey);
-    setDeck((prev) => ({ ...fn(prev), updatedAt: Date.now() }));
+    setDeck((prev) => ({ ...fn(prev), updatedAt: Date.now() }), label);
   };
+
+  /** 復原上一步本機操作（新增／移除魔靈、改名、新增 Deck、配裝格變更…） */
+  const undo = () => {
+    const stack = historyRef.current;
+    if (stack.length === 0) return;
+    const entry = stack[stack.length - 1];
+    historyRef.current = stack.slice(0, -1);
+    setUndoDepth(historyRef.current.length);
+    setLastUndoLabel(historyRef.current[historyRef.current.length - 1]?.label ?? "");
+    setCombos([]);
+    setComboIndex(0);
+    setComboPage(0);
+    if (comboStorageKey) clearStoredCombos(comboStorageKey);
+    replaceLibrary(entry.library);
+    setRestoreTick((n) => n + 1);
+    notify(`已復原：${entry.label}`);
+  };
+
+  // Ctrl+Z / Cmd+Z 也可復原（焦點在輸入框內時保留瀏覽器原本的復原行為）
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "z" || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (target.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      }
+      if (historyRef.current.length === 0) return;
+      event.preventDefault();
+      undo();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notify]);
 
   const unitMap = useMemo(() => new Map((account?.units ?? []).map((u) => [u.id, u])), [account]);
   const runeMap = useMemo(() => new Map((account?.runes ?? []).map((r) => [r.id, r])), [account]);
@@ -681,7 +774,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     setNewDeckOpen(false);
     setDeckNameEditing(false);
     setDeckNameDraft("");
-  }, [storageKey, activeDeckId]);
+  }, [storageKey, activeDeckId, restoreTick]);
 
   /** 可以當速度隊長的魔靈：常用魔靈池＋配裝格（有隊長技資料的） */
   const leaderOptions = (() => {
@@ -761,29 +854,38 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     });
 
   const addPoolUnit = (unitId: number) => {
-    if (!unitMap.has(unitId)) return;
-    update((prev) => {
-      if (prev.pool.includes(unitId)) return prev;
-      if (prev.pool.length >= RTA_POOL_MAX) {
-        notify(`常用魔靈最多 ${RTA_POOL_MAX} 隻`, "err");
-        return prev;
-      }
-      return { ...prev, pool: [...prev.pool, unitId] };
-    });
+    const unit = unitMap.get(unitId);
+    if (!unit) return;
+    update(
+      (prev) => {
+        if (prev.pool.includes(unitId)) return prev;
+        if (prev.pool.length >= RTA_POOL_MAX) {
+          notify(`常用魔靈最多 ${RTA_POOL_MAX} 隻`, "err");
+          return prev;
+        }
+        return { ...prev, pool: [...prev.pool, unitId] };
+      },
+      `加入 ${unitLabel(unit)} 到 RTA 池`,
+    );
   };
 
   const addFavoritePool = () => {
     const ids = favorites.filter((id) => unitMap.has(id) && !deck.pool.includes(id));
     if (ids.length === 0) return notify("RTA 最愛已經全部在常用魔靈池裡");
-    update((prev) => {
-      const room = RTA_POOL_MAX - prev.pool.length;
-      return { ...prev, pool: [...prev.pool, ...ids.slice(0, Math.max(0, room))] };
-    });
-    notify(`已加入 ${Math.min(ids.length, Math.max(0, RTA_POOL_MAX - deck.pool.length))} 隻 RTA 最愛`);
+    const room = Math.max(0, RTA_POOL_MAX - deck.pool.length);
+    update(
+      (prev) => {
+        const left = RTA_POOL_MAX - prev.pool.length;
+        return { ...prev, pool: [...prev.pool, ...ids.slice(0, Math.max(0, left))] };
+      },
+      `加入 ${Math.min(ids.length, room)} 隻 RTA 最愛到 RTA 池`,
+    );
+    notify(`已加入 ${Math.min(ids.length, room)} 隻 RTA 最愛`);
   };
 
   const removePoolUnit = (unitId: number) => {
-    update((prev) => removePoolUnits(prev, [unitId]));
+    const unit = unitMap.get(unitId);
+    update((prev) => removePoolUnits(prev, [unitId]), `從 RTA 池移除 ${unit ? unitLabel(unit) : "魔靈"}`);
   };
 
   /** 常用魔靈池裡已經不在遊戲 RTA 最愛中的魔靈（可一鍵清除） */
@@ -795,7 +897,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
 
   const clearStalePool = () => {
     if (stalePoolIds.length === 0) return notify("常用魔靈池沒有不在 RTA 最愛的魔靈");
-    update((prev) => removePoolUnits(prev, stalePoolIds));
+    update((prev) => removePoolUnits(prev, stalePoolIds), `一鍵清除 ${stalePoolIds.length} 隻不在最愛的魔靈`);
     notify(`已一鍵清除 ${stalePoolIds.length} 隻不在 RTA 最愛的魔靈`);
   };
 
@@ -809,12 +911,15 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       return;
     }
     const slot = createDeckSlot(unitId);
-    update((prev) => ({
-      ...prev,
-      slots: [...prev.slots, slot],
-      speedOrder: [...prev.speedOrder, slot.id],
-      results: { ...prev.results },
-    }));
+    update(
+      (prev) => ({
+        ...prev,
+        slots: [...prev.slots, slot],
+        speedOrder: [...prev.speedOrder, slot.id],
+        results: { ...prev.results },
+      }),
+      "新增配裝格",
+    );
     setOpenSlots((prev) => new Set(prev).add(slot.id));
   };
 
@@ -985,7 +1090,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     const at = combos.findIndex((p) => p.index === plan.index);
     setComboIndex(at >= 0 ? at : 0);
     saveStoredCombos(comboStorageKey, combos, at >= 0 ? at : 0);
-    setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(plan) }, updatedAt: Date.now() }));
+    setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(plan) }, updatedAt: Date.now() }), "套用配符組合");
     // 也把這組記成每隻魔靈的 RTA 配裝（本機模擬）：符文頁會顯示 RTA 標記，
     // RTA 排行、目前配裝明細與下一次配符的種子都會跟著更新。
     let equipped = 0;
@@ -1089,7 +1194,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         saveStoredCombos(comboStorageKey, plans, 0);
         const first = plans[0];
         if (first) {
-          setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(first) }, updatedAt: Date.now() }));
+          setDeck((prev) => ({ ...prev, results: { ...prev.results, ...resultsOfPlan(first) }, updatedAt: Date.now() }), "套用配符結果");
         }
         if (out.notes.length > 0) notify(out.notes.join(" "));
         if (out.truncated) notify("搜尋達到節點上限，結果可能不是最佳；可改用「完整」預算或減少組合數。");
@@ -1113,7 +1218,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
           notes: m.notes,
         };
       }
-      setDeck((prev) => ({ ...prev, results, updatedAt: Date.now() }));
+      setDeck((prev) => ({ ...prev, results, updatedAt: Date.now() }), "套用配符結果");
       const single: RtaComboPlan = {
         index: 1,
         members: out.members,
@@ -1448,7 +1553,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
         panelSpdAdjust: {},
         gapMode: "at-least",
         updatedAt: Date.now(),
-      }));
+      }), "核心 30 隻快配");
       setCore30(result);
       setCore30Slots(slotByUnit);
       setSpeedSource("planned");
@@ -1465,7 +1570,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const restoreCore30Backup = () => {
     if (!core30Backup) return;
     for (const item of core30LoadoutBackup) equipRtaLoadoutAction(item.unitId, item.runeIds);
-    setDeck(core30Backup);
+    setDeck(core30Backup, "復原核心 30 隻快配前設定");
     setCore30Backup(null);
     setCore30LoadoutBackup([]);
     setCore30(null);
@@ -1516,11 +1621,14 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
       pool: ids,
     };
     const id = newRtaDeckId();
-    setLibrary((prev) => ({
-      ...prev,
-      activeId: id,
-      decks: [...prev.decks, { id, name, deck: fresh, createdAt: now, updatedAt: now }],
-    }));
+    changeLibrary(
+      (prev) => ({
+        ...prev,
+        activeId: id,
+        decks: [...prev.decks, { id, name, deck: fresh, createdAt: now, updatedAt: now }],
+      }),
+      { label: `新增 RTA Deck「${name}」` },
+    );
     setNewDeckOpen(false);
     setDeckNameEditing(false);
     setDeckNameDraft("");
@@ -1533,7 +1641,10 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
     if (!target) return;
     setDeckNameEditing(false);
     setDeckNameDraft("");
-    setLibrary((prev) => (prev.decks.some((d) => d.id === id) ? { ...prev, activeId: id } : prev));
+    changeLibrary(
+      (prev) => (prev.decks.some((d) => d.id === id) ? { ...prev, activeId: id } : prev),
+      { label: `切換至 RTA Deck「${target.name}」` },
+    );
     notify(`已切換至 RTA Deck「${target.name}」`);
   };
 
@@ -1545,10 +1656,13 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
   const commitDeckRename = () => {
     const fallback = activeEntry?.name ?? "我的 RTA Deck";
     const name = sanitizeRtaDeckName(deckNameDraft, fallback);
-    setLibrary((prev) => ({
-      ...prev,
-      decks: prev.decks.map((d) => (d.id === prev.activeId ? { ...d, name, updatedAt: Date.now() } : d)),
-    }));
+    changeLibrary(
+      (prev) => ({
+        ...prev,
+        decks: prev.decks.map((d) => (d.id === prev.activeId ? { ...d, name, updatedAt: Date.now() } : d)),
+      }),
+      { label: `將 Deck 改名為「${name}」` },
+    );
     setDeckNameEditing(false);
     setDeckNameDraft("");
     notify(`已將這個 RTA Deck 改名為「${name}」`);
@@ -1833,6 +1947,19 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
                   <Pencil size={11} /> 改名
                 </button>
               )}
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={undo}
+                disabled={undoDepth === 0}
+                title={
+                  undoDepth > 0
+                    ? `復原：${lastUndoLabel}（Ctrl+Z；還可復原 ${undoDepth} 步）`
+                    : "目前沒有可復原的操作"
+                }
+              >
+                <RotateCcw size={11} /> 復原{undoDepth > 0 ? `（${undoDepth}）` : ""}
+              </button>
               <span className="tiny dim">共 {library.decks.length} 個 Deck · 點選 Deck 名稱可切換</span>
             </div>
 
@@ -1953,6 +2080,7 @@ export function RtaDeckPanel({ favorites }: RtaDeckProps) {
               儲存後按「計算」一起檢查所有已設定魔靈配不配得出來；按右上角 ＋ 可加入配裝格。
               「新增 RTA Deck」可一次選最多 {RTA_POOL_MAX} 隻魔靈建立新的常用魔靈池。
               按「複數排除」可以一次點選多隻魔靈，把她們目前裝備的符文一次排除（配符時不會再用）。
+              操作錯誤時可按「復原」（Ctrl+Z）回到上一步。
               遊戲中的最愛移除後，可按「一鍵清除」同步移除已不在最愛的魔靈。
             </div>
           </div>
