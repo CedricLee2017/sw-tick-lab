@@ -168,19 +168,37 @@ module.exports = {
     return { counter, defense };
   },
 
+  /** 這份帳號資料是否真的含符文 / 神器（HubUserLogin 的 unit_list 有時只有基本資料） */
+  accountHasGear(account) {
+    if (!account) return false;
+    return this.asArray(account.units).some(
+      (unit) =>
+        unit &&
+        (this.asArray(unit.runes).length > 0 || this.asArray(unit.artifacts).length > 0),
+    );
+  },
+
   /** 登入封包包含完整 unit_list（含符文 / 神器），直接快取起來做符礦快照 */
-  ingestAccount(proxy, resp) {
+  ingestAccount(proxy, config, resp) {
     const wizardId = this.num(resp.wizard_info?.wizard_id);
     const units = this.asArray(resp.unit_list);
     if (!wizardId || units.length === 0) return;
     this.ctx.viewerWizardId = wizardId;
-    this.ctx.account = {
+    const next = {
       wizardId,
       capturedAt: this.num(resp.tvalue) || Math.floor(Date.now() / 1000),
       source: "login",
       units,
     };
+    // 只有基本資料、沒有符文 / 神器時不要覆蓋掉之前可用的快照（之後 ensureAccount 會再讀 SWEX 存檔）
+    if (!this.accountHasGear(next)) {
+      if (!this.ctx.account) this.log(proxy, "debug", "登入封包沒有符文 / 神器，等 SWEX 存檔或戰鬥封包再補進攻快照");
+      return;
+    }
+    this.ctx.account = next;
     this.log(proxy, "debug", `已快取帳號存檔（${units.length} 隻魔靈），據點戰可附上符礦快照`);
+    // 登入後把之前已上傳、但還沒有符礦快照的近期進攻紀錄補上（伺服器會補寫 builds）
+    this.retryRecentBuilds(proxy, config);
   },
 
   /**
@@ -188,10 +206,11 @@ module.exports = {
    * `<玩家名稱>-<wizard_id>.json`，取最新的一份。
    */
   ensureAccount(proxy, config) {
-    if (this.ctx.account) return this.ctx.account;
+    const current = this.ctx.account;
+    if (current && this.accountHasGear(current)) return current;
     const filesPath = config?.Config?.App?.filesPath || "";
     const wizardId = this.ctx.viewerWizardId;
-    if (!filesPath || !wizardId) return null;
+    if (!filesPath || !wizardId) return current || null;
     try {
       const suffix = `-${wizardId}.json`;
       let best = null;
@@ -201,21 +220,23 @@ module.exports = {
         const stat = fs.statSync(full);
         if (!best || stat.mtimeMs > best.mtimeMs) best = { full, mtimeMs: stat.mtimeMs };
       }
-      if (!best) return null;
+      if (!best) return current || null;
       const raw = JSON.parse(fs.readFileSync(best.full, "utf8"));
       const units = this.asArray(raw.unit_list);
-      if (units.length === 0) return null;
-      this.ctx.account = {
+      if (units.length === 0) return current || null;
+      const next = {
         wizardId,
         capturedAt: Math.floor(best.mtimeMs / 1000),
         source: "save",
         units,
       };
+      if (!this.accountHasGear(next)) return current || null;
+      this.ctx.account = next;
       this.log(proxy, "debug", `已讀取存檔做符礦快照：${path.basename(best.full)}`);
       return this.ctx.account;
     } catch (err) {
       this.log(proxy, "debug", `讀取存檔失敗，這次不附符礦：${err.message || err}`);
-      return null;
+      return current || null;
     }
   },
 
@@ -443,7 +464,7 @@ module.exports = {
   process(command, proxy, config, req, resp) {
     if (this.num(req.wizard_id)) this.ctx.viewerWizardId = this.num(req.wizard_id);
     const actual = resp.command || req.command || command;
-    if (actual === "HubUserLogin" || actual === "GuestLogin") return this.ingestAccount(proxy, resp);
+    if (actual === "HubUserLogin" || actual === "GuestLogin") return this.ingestAccount(proxy, config, resp);
     if (actual === "GetGuildSiegeMatchupInfo" || actual === "GetGuildSiegeMatchupInfoForFinished") {
       this.ingestContext(resp);
       return this.sendMatches(proxy, config, resp, true);
@@ -619,12 +640,13 @@ module.exports = {
     const wizardName = this.text(resp.wizard_info?.wizard_name);
     if (wizardId && wizardName) ctx.wizardNames.set(wizardId, wizardName);
 
-    const myUnits = this.asArray(resp.guildsiege_my_unit_list);
+    // 我方清單有些版本是 unit_info 直接陣列，有些是 { unit_info } 包一層，兩種都吃
+    const myUnits = this.asArray(resp.guildsiege_my_unit_list).map((row) => row?.unit_info ?? row);
     const counter = myUnits
-      .map((unit) => this.num(unit.unit_master_id))
+      .map((unit) => this.num(unit?.unit_master_id))
       .filter((id) => id > 0);
     const oppRows = this.asArray(resp.guildsiege_opp_unit_list);
-    const oppUnits = oppRows.map((row) => row?.unit_info).filter(Boolean);
+    const oppUnits = oppRows.map((row) => row?.unit_info ?? row).filter(Boolean);
     const defense = oppUnits
       .map((unit) => this.num(unit.unit_master_id))
       .filter((id) => id > 0);

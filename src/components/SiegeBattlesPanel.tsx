@@ -1272,8 +1272,8 @@ export function SiegeBattlesPanel() {
             {detail.counter.length > 0 && (
               <>
                 <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
-                  <div className="card-title">進攻隊符礦</div>
-                  <span className="tiny dim">在遊戲內查看進攻隊伍或開戰時會記錄</span>
+                  <div className="card-title">進攻隊符文／神器</div>
+                  <span className="tiny dim">當時的進攻配置；由進攻者的 SWEX 外掛在開戰／查看隊伍時記錄</span>
                 </div>
                 <div className="col" style={{ gap: 6 }}>
                   {detail.counter.map((id) => {
@@ -1296,10 +1296,15 @@ export function SiegeBattlesPanel() {
                               })
                             }
                           >
-                            查看符礦
+                            查看符文／神器
                           </button>
                         ) : (
-                          <span className="tiny dim">無快照</span>
+                          <span
+                            className="tiny dim"
+                            title="這筆紀錄上傳時沒有附帶該魔靈的符文／神器快照；請進攻者更新外掛後，在遊戲內重新查看該場戰報即可補上"
+                          >
+                            無快照
+                          </span>
                         )}
                       </div>
                     );
@@ -1309,8 +1314,8 @@ export function SiegeBattlesPanel() {
             )}
 
             <div className="row between wrap" style={{ gap: 8, marginTop: 2 }}>
-              <div className="card-title">防守隊符礦</div>
-              <span className="tiny dim">開戰封包 / 查看防守隊伍時會記錄</span>
+              <div className="card-title">防守隊符文／神器</div>
+              <span className="tiny dim">當時的防守配置；開戰封包／查看防守隊伍時會記錄</span>
             </div>
             <div className="col" style={{ gap: 6 }}>
               {detail.defense.map((id) => {
@@ -1333,10 +1338,15 @@ export function SiegeBattlesPanel() {
                           })
                         }
                       >
-                        查看符礦
+                        查看符文／神器
                       </button>
                     ) : (
-                      <span className="tiny dim">無快照</span>
+                      <span
+                        className="tiny dim"
+                        title="這筆紀錄上傳時沒有附帶該魔靈的符文／神器快照；請防守方更新外掛後，在遊戲內重新查看防守隊伍／戰報即可補上"
+                      >
+                        無快照
+                      </span>
                     )}
                   </div>
                 );
