@@ -593,7 +593,7 @@ export function SiegeBattlesPanel() {
     notify("已清除本機據點戰紀錄");
   };
 
-  const pluginUrl = useMemo(() => new URL("plugins/swtick-siege.js?v=1.5.6", document.baseURI).href, []);
+  const pluginUrl = useMemo(() => new URL("plugins/swtick-siege.js?v=1.5.7", document.baseURI).href, []);
   const readmeUrl = useMemo(() => new URL("plugins/swtick-siege.README.txt", document.baseURI).href, []);
   const licenseUrl = useMemo(() => new URL("plugins/swtick-siege.LICENSE.txt", document.baseURI).href, []);
   const siteUrl = typeof window !== "undefined" ? window.location.origin : "";

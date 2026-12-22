@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.6";
+const version = "1.5.7";
 
 module.exports = {
   pluginName,
@@ -82,6 +82,7 @@ module.exports = {
       "BattleGuildSiegeResult",
       "getGuildSiegeMatchBattleLogSummary_v2",
       "SetGuildSiegeBattleReplayData",
+      "GetGuildSiegeBattleReplayData",
       // 遊戲內「據點進攻 / 防守紀錄」與戰報
       "GetGuildSiegeBaseDefenseUnitList",
       "GetGuildSiegeBaseDefenseUnitListPreset",
@@ -447,6 +448,7 @@ module.exports = {
     const command = this.text(resp.command || req.command);
     if (command === "HubUserLogin" || command === "GuestLogin") return;
     if (this.cfg(config).snapshotBuilds === false) return;
+    const isReplay = /Replay/i.test(command);
     const fallbackWizardId =
       this.num(resp.wizard_info && resp.wizard_info.wizard_id) ||
       this.num(resp.wizard_id) ||
@@ -456,8 +458,26 @@ module.exports = {
     let gearSeen = 0;
     let visited = 0;
     const seen = new Set();
+    const maxDepth = isReplay ? 18 : 10;
+    const maxVisited = isReplay ? 150000 : 20000;
     const walk = (node, depth) => {
-      if (!node || typeof node !== "object" || depth > 10 || visited > 20000 || units.length >= 120) return;
+      if (node == null || depth > maxDepth || visited > maxVisited || units.length >= 120) return;
+      if (typeof node === "string") {
+        // 有些 replay 封包把 replay_data 包成 JSON 字串，先解析再掃
+        if (node.length > 10 && node.length < 5_000_000) {
+          const head = node.trimStart()[0];
+          if ((head === "{" || head === "[") && (node.includes("unit_master_id") || node.includes("runes") || node.includes("artifacts"))) {
+            try {
+              const parsed = JSON.parse(node);
+              walk(parsed, depth + 1);
+            } catch {
+              /* not JSON */
+            }
+          }
+        }
+        return;
+      }
+      if (typeof node !== "object") return;
       visited += 1;
       if (Array.isArray(node)) {
         for (const item of node) walk(item, depth + 1);
@@ -484,16 +504,32 @@ module.exports = {
         if (key === "runes" || key === "artifacts") continue;
         const value = node[key];
         if (value && typeof value === "object") walk(value, depth + 1);
+        else if (typeof value === "string") walk(value, depth + 1);
       }
     };
     try {
       walk(resp, 0);
+      // 有些封包把隊伍資料放在請求端；回應沒抓到時也掃一下 request
+      if (units.length === 0 && req && typeof req === "object") walk(req, 0);
     } catch {
       return;
     }
     if (units.length === 0) {
       if (gearSeen > 0) {
         this.log(proxy, "warning", `在 ${command || "封包"} 看到 ${gearSeen} 個含符文／神器的單位，但無法辨識魔靈編號`);
+      } else if (isReplay) {
+        const shape = (obj) =>
+          Object.keys(obj || {})
+            .slice(0, 12)
+            .map((key) => {
+              const value = obj[key];
+              if (Array.isArray(value)) return `${key}:array(${value.length})`;
+              if (typeof value === "string") return `${key}:string(${value.length})`;
+              if (value && typeof value === "object") return `${key}:object(${Object.keys(value).slice(0, 6).join("/")})`;
+              return `${key}:${typeof value}`;
+            })
+            .join(", ");
+        this.log(proxy, "info", `掃描 ${command} 未找到符文資料：resp=[${shape(resp)}]${req && Object.keys(req).length ? ` req=[${shape(req)}]` : ""}`);
       }
       return;
     }
@@ -511,6 +547,12 @@ module.exports = {
     }
     this.saveBuildCache(config);
     this.log(proxy, "info", `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照`);
+    this.retryRecentBuilds(proxy, config);
+  },
+
+  /** 進入 replay 畫面時抓取雙方隊伍符文，並嘗試對應到已看過的戰報補上快照 */
+  ingestReplayData(proxy, config, req, resp) {
+    // 符文擷取由 apiCommand 的 ingestAnyGear 處理；這裡在取得快照後立即重試近期戰報補傳
     this.retryRecentBuilds(proxy, config);
   },
 
@@ -593,6 +635,7 @@ module.exports = {
     if (actual === "BattleGuildSiegeResult") return this.finishBattle(proxy, config, req, resp);
     if (actual === "getGuildSiegeMatchBattleLogSummary_v2") return this.ingestSummary(proxy, config, resp);
     if (actual === "SetGuildSiegeBattleReplayData") return this.ingestReplay(proxy, config, req, resp);
+    if (actual === "GetGuildSiegeBattleReplayData") return this.ingestReplayData(proxy, config, req, resp);
     if (
       actual === "GetGuildSiegeBaseDefenseUnitList" ||
       actual === "GetGuildSiegeBaseDefenseUnitListPreset" ||
