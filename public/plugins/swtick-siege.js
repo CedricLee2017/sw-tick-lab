@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.4";
+const version = "1.5.5";
 
 module.exports = {
   pluginName,
@@ -107,6 +107,15 @@ module.exports = {
         }
       });
     }
+    // 額外監聽所有封包：在遊戲內點開任何玩家（含隊友進攻紀錄）的魔靈詳情時，
+    // 回應內會帶有該魔靈當時的符文／神器（unit_info 含 wizard_id），這裡自動抓成快照。
+    proxy.on("apiCommand", (req, resp) => {
+      try {
+        this.ingestAnyGear(proxy, config, req || {}, resp || {});
+      } catch (err) {
+        this.log(proxy, "debug", `掃描符文資料失敗：${err && err.message ? err.message : err}`);
+      }
+    });
     this.log(proxy, "success", `已啟用 SwTickSiegeLogger ${version}`);
   },
 
@@ -369,7 +378,7 @@ module.exports = {
     try {
       fs.writeFileSync(
         path.join(filesPath, "swtick-build-cache.json"),
-        JSON.stringify(this.ctx.builds.slice(0, 300)),
+        JSON.stringify(this.ctx.builds.slice(0, 400)),
         "utf8",
       );
     } catch {
@@ -377,8 +386,8 @@ module.exports = {
     }
   },
 
-  /** 依 wizard_id + 三個 master id 記住一份快照，之後戰報出現同一隊時直接補上 */
-  storeBuild(proxy, config, wizardId, snapshot) {
+  /** 依 wizard_id + master id 記住一份快照，之後戰報出現同一隊時直接補上 */
+  storeBuild(proxy, config, wizardId, snapshot, opts = {}) {
     if (this.cfg(config).snapshotBuilds === false) return;
     if (!wizardId || !snapshot || snapshot.units.length === 0) return;
     const masters = snapshot.units.map((unit) => unit.master).sort((a, b) => a - b).join("-");
@@ -390,7 +399,8 @@ module.exports = {
       this.ctx.builds.splice(existingIndex, 1);
     }
     this.ctx.builds.unshift({ key, wizardId, snapshot });
-    this.ctx.builds = this.ctx.builds.slice(0, 300);
+    this.ctx.builds = this.ctx.builds.slice(0, 400);
+    if (opts.batch) return;
     this.saveBuildCache(config);
     this.log(proxy, "debug", `已記錄符礦快照：${wizardId}（${snapshot.source}）`);
     this.retryRecentBuilds(proxy, config);
@@ -399,8 +409,91 @@ module.exports = {
   findBuild(wizardId, masters) {
     const list = this.asArray(masters).map((id) => this.num(id)).filter((id) => id > 0);
     if (!wizardId || list.length === 0) return null;
-    const key = `${wizardId}|${list.sort((a, b) => a - b).join("-")}`;
-    return this.ctx.builds.find((row) => row.key === key)?.snapshot || null;
+    const sorted = [...list].sort((a, b) => a - b);
+    const key = `${wizardId}|${sorted.join("-")}`;
+    const exact = this.ctx.builds.find((row) => row.key === key)?.snapshot || null;
+    if (exact) return exact;
+    // 只有個別魔靈快照時（例如逐隻點開隊友進攻紀錄的魔靈詳情），把三隻拼成一隊快照
+    const picked = [];
+    let capturedAt = 0;
+    for (const master of sorted) {
+      let best = null;
+      for (const row of this.ctx.builds) {
+        if (row.wizardId !== wizardId) continue;
+        const unit = this.asArray(row.snapshot && row.snapshot.units).find((item) => item && item.master === master);
+        if (!unit) continue;
+        if (!best || (row.snapshot.capturedAt || 0) > (best.snapshot.capturedAt || 0)) best = row;
+      }
+      if (!best) return null;
+      const unit = this.asArray(best.snapshot.units).find((item) => item && item.master === master);
+      picked.push(unit);
+      capturedAt = Math.max(capturedAt, best.snapshot.capturedAt || 0);
+    }
+    return { capturedAt, source: "unit-view", units: picked };
+  },
+
+  /**
+   * 掃描任何封包（例如點開隊友進攻紀錄的魔靈詳情）內含符文／神器的 unit_info；
+   * 依 wizard_id 存成個別魔靈快照，之後 findBuild 會自動組成三人隊伍並補寫到戰報。
+   */
+  ingestAnyGear(proxy, config, req, resp) {
+    if (!resp || typeof resp !== "object") return;
+    const command = this.text(resp.command || req.command);
+    if (command === "HubUserLogin" || command === "GuestLogin") return;
+    if (this.cfg(config).snapshotBuilds === false) return;
+    const fallbackWizardId =
+      this.num(resp.wizard_info && resp.wizard_info.wizard_id) ||
+      this.num(req && (req.target_wizard_id || req.wizard_id)) ||
+      0;
+    const units = [];
+    let visited = 0;
+    const seen = new Set();
+    const walk = (node, depth) => {
+      if (!node || typeof node !== "object" || depth > 10 || visited > 20000 || units.length >= 120) return;
+      visited += 1;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, depth + 1);
+        return;
+      }
+      const master = this.num(node.unit_master_id);
+      if (master > 0) {
+        const runes = this.asArray(node.runes);
+        const artifacts = this.asArray(node.artifacts);
+        if (runes.length > 0 || artifacts.length > 0) {
+          const wizardId = this.num(node.wizard_id) || fallbackWizardId;
+          if (wizardId) {
+            const key = `${wizardId}|${this.num(node.unit_id) || `${master}:${units.length}`}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              units.push({ wizardId, unit: node });
+            }
+          }
+          return;
+        }
+      }
+      for (const key of Object.keys(node)) {
+        const value = node[key];
+        if (value && typeof value === "object") walk(value, depth + 1);
+      }
+    };
+    try {
+      walk(resp, 0);
+    } catch {
+      return;
+    }
+    if (units.length === 0) return;
+    const capturedAt = this.num(resp.tvalue) || Math.floor(Date.now() / 1000);
+    let stored = 0;
+    for (const item of units) {
+      const snapshot = this.snapshotFromUnits([item.unit], "unit-view", capturedAt);
+      if (!snapshot) continue;
+      this.storeBuild(proxy, config, item.wizardId, snapshot, { batch: true });
+      stored += 1;
+    }
+    if (stored === 0) return;
+    this.saveBuildCache(config);
+    this.log(proxy, "debug", `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照`);
+    this.retryRecentBuilds(proxy, config);
   },
 
   /** 把已知的符礦快照補到戰鬥紀錄；自己的紀錄最後才用本機存檔推測 */

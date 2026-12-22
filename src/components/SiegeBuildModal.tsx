@@ -14,6 +14,7 @@ const SOURCE_TEXT: Record<string, string> = {
   "defense-view": "遊戲內查看防守隊",
   "battle-start": "戰鬥開始封包",
   "test-deck": "公會測試隊",
+  "unit-view": "遊戲內查看魔靈詳情",
 };
 
 function snapshotTime(seconds: number): string {

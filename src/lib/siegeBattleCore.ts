@@ -20,7 +20,8 @@ export type SiegeBuildSource =
   | "attack-view"
   | "defense-view"
   | "battle-start"
-  | "test-deck";
+  | "test-deck"
+  | "unit-view";
 
 export interface SiegeBuildSnapshot {
   /** 快照時間（Unix 秒；登入 / 存檔 / 封包時間） */
@@ -196,7 +197,7 @@ export function normalizeBuildSnapshot(value: unknown): SiegeBuildSnapshot | nul
     });
   }
   if (units.length === 0) return null;
-  const sources: SiegeBuildSource[] = ["login", "save", "attack-view", "defense-view", "battle-start", "test-deck"];
+  const sources: SiegeBuildSource[] = ["login", "save", "attack-view", "defense-view", "battle-start", "test-deck", "unit-view"];
   const source = sources.includes(raw.source as SiegeBuildSource) ? (raw.source as SiegeBuildSource) : "login";
   const snapshot: SiegeBuildSnapshot = {
     capturedAt: num(raw.capturedAt),
