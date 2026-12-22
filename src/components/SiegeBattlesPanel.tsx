@@ -593,7 +593,7 @@ export function SiegeBattlesPanel() {
     notify("已清除本機據點戰紀錄");
   };
 
-  const pluginUrl = useMemo(() => new URL("plugins/swtick-siege.js?v=1.5.3", document.baseURI).href, []);
+  const pluginUrl = useMemo(() => new URL("plugins/swtick-siege.js?v=1.5.4", document.baseURI).href, []);
   const readmeUrl = useMemo(() => new URL("plugins/swtick-siege.README.txt", document.baseURI).href, []);
   const licenseUrl = useMemo(() => new URL("plugins/swtick-siege.LICENSE.txt", document.baseURI).href, []);
   const siteUrl = typeof window !== "undefined" ? window.location.origin : "";
@@ -1301,7 +1301,7 @@ export function SiegeBattlesPanel() {
                         ) : (
                           <span
                             className="tiny dim"
-                            title="這筆紀錄上傳時沒有附帶該魔靈的符文／神器快照；請進攻者更新外掛後，在遊戲內重新查看該場戰報即可補上"
+                            title="這筆紀錄沒有附帶該魔靈的符文／神器快照。若是隊友的進攻，需隊友本人也安裝 SwTickSiegeLogger 並上傳；或在更新外掛後重新查看該場戰報補抓"
                           >
                             無快照
                           </span>
@@ -1310,6 +1310,12 @@ export function SiegeBattlesPanel() {
                     );
                   })}
                 </div>
+                {!detail.counter.some((id) => detail.counterBuilds?.units.some((unit) => unit.master === id)) && (
+                  <div className="tiny dim" style={{ lineHeight: 1.65 }}>
+                    目前還沒有進攻隊的符文／神器快照。若進攻者是隊友，你的外掛只能記錄自己的帳號，需隊友本人也安裝
+                    SwTickSiegeLogger 並上傳自己的進攻紀錄（或更新外掛後在遊戲內重新查看該場戰報再試一次）。
+                  </div>
+                )}
               </>
             )}
 

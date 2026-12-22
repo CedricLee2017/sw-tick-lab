@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.3";
+const version = "1.5.4";
 
 module.exports = {
   pluginName,
@@ -150,19 +150,26 @@ module.exports = {
 
   /**
    * 遊戲的 view_battle_deck_info：index 0 = 進攻隊、index 1 = 防守隊。
-   * 新舊客戶端可能用陣列或 { "0": [...], "1": [...] } 物件表示。
-   * 只回傳兩隊都齊全的紀錄；防禦紀錄（log_type 2）通常只有 index 1。
+   * 新舊客戶端可能用陣列或 { "0": [...], "1": [...] } 物件表示，每隻可能是
+   * unit_info 或 { unit_info } 包一層；這裡保留原始物件，讓呼叫端可同時取 id 與符文／神器。
    */
-  viewDecks(row) {
+  viewDeckUnits(row) {
     const view = row && row.view_battle_deck_info;
     if (!view) return null;
     const pick = (index) => {
-      if (Array.isArray(view)) return this.unitIds(view[index]);
-      if (view && typeof view === "object") return this.unitIds(view[String(index)]);
-      return [];
+      const raw = Array.isArray(view) ? view[index] : view && typeof view === "object" ? view[String(index)] : null;
+      return this.asArray(raw).map((item) =>
+        item && typeof item === "object" && item.unit_info ? item.unit_info : item,
+      );
     };
-    const counter = pick(0);
-    const defense = pick(1);
+    return { counter: pick(0), defense: pick(1) };
+  },
+
+  viewDecks(row) {
+    const units = this.viewDeckUnits(row);
+    if (!units) return null;
+    const counter = this.unitIds(units.counter);
+    const defense = this.unitIds(units.defense);
     // 防守紀錄（log_type 2）只有 index 1；進攻隊是對手隊伍，客戶端拿不到
     if (defense.length !== 3) return null;
     return { counter, defense };
@@ -887,11 +894,21 @@ module.exports = {
         const attackGuildName = this.text(defenseSideIsRow ? row.opp_guild_name : row.guild_name);
         const defenseGuildName = this.text(defenseSideIsRow ? row.guild_name : row.opp_guild_name);
 
+        const viewUnits = this.viewDeckUnits(row);
         const view = this.viewDecks(row);
         let defenseUnits = view ? view.defense : [];
         let counterUnits = view ? view.counter : [];
         let observerDefense = null;
         let observerAttack = null;
+        // 若戰鬥紀錄的 view_battle_deck_info 有帶符文／神器（含隊友的進攻隊），直接拍成快照
+        let counterBuilds = null;
+        let defenseBuilds = null;
+        if (viewUnits) {
+          const counterRaw = viewUnits.counter.filter((unit) => unit && typeof unit === "object");
+          const defenseRaw = viewUnits.defense.filter((unit) => unit && typeof unit === "object");
+          if (counterRaw.length >= 3) counterBuilds = this.snapshotFromUnits(counterRaw, "attack-view", timestamp);
+          if (defenseRaw.length >= 3) defenseBuilds = this.snapshotFromUnits(defenseRaw, "defense-view", timestamp);
+        }
 
         if (defenseUnits.length !== 3 || (counterUnits.length < 1 && !defenseSideIsRow)) {
           // 後備：舊客戶端沒有 view_battle_deck_info，只能用看過的防守 / 進攻隊伍配對
@@ -933,8 +950,12 @@ module.exports = {
           battleRank: ctx.guildRatings.get(attackGuildId) || ctx.guildRatings.get(viewerGuildId) || 0,
           defense: { units: defenseUnits },
           counter: { units: counterUnits },
+          ...(counterBuilds ? { counter_builds: counterBuilds } : {}),
+          ...(defenseBuilds ? { defense_builds: defenseBuilds } : {}),
           ...(matchInfo ? { match: matchInfo } : {}),
         });
+        if (counterBuilds) this.storeBuild(proxy, config, attackWizardId, counterBuilds);
+        if (defenseBuilds) this.storeBuild(proxy, config, defenseWizardId, defenseBuilds);
 
         // 同一場只配對一次；進攻方勝利代表這個防守隊已被攻破
         if (observerAttack) {
