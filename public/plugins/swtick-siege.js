@@ -20,7 +20,7 @@ const https = require("https");
 const zlib = require("zlib");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.8";
+const version = "1.5.9";
 
 module.exports = {
   pluginName,
@@ -570,15 +570,35 @@ module.exports = {
     }
     const capturedAt = this.num(resp.tvalue) || Math.floor(Date.now() / 1000);
     let stored = 0;
+    const byWizard = new Map();
     for (const item of units) {
       const snapshot = this.snapshotFromUnits([item.unit], "unit-view", capturedAt);
       if (!snapshot) continue;
       this.storeBuild(proxy, config, item.wizardId, snapshot, { batch: true });
       stored += 1;
+      const group = byWizard.get(item.wizardId) || [];
+      group.push(item.unit);
+      byWizard.set(item.wizardId, group);
     }
     if (stored === 0) {
       if (gearSeen > 0) this.log(proxy, "warning", `從 ${command || "封包"} 找到符文資料但無法建立快照`);
       return;
+    }
+    // replay 封包一次會有雙方各 3 隻；組成一隊快照後直接送到雲端補寫到符合的戰報，
+    // 不依賴玩家是否剛好在同一次 SWEX 工作階段開過戰報列表。
+    const patchSnapshots = [];
+    if (isReplay) {
+      for (const [wizardId, groupUnits] of byWizard) {
+        if (groupUnits.length !== 3) continue;
+        const teamSnapshot = this.snapshotFromUnits(groupUnits, "unit-view", capturedAt);
+        if (!teamSnapshot) continue;
+        this.storeBuild(proxy, config, wizardId, teamSnapshot, { batch: true });
+        patchSnapshots.push({
+          wizardId,
+          masters: teamSnapshot.units.map((unit) => unit.master),
+          snapshot: teamSnapshot,
+        });
+      }
     }
     this.saveBuildCache(config);
     const byPlayer = new Map();
@@ -596,6 +616,33 @@ module.exports = {
       `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照（玩家 ${playerSummary}）`,
     );
     this.retryRecentBuilds(proxy, config);
+    if (patchSnapshots.length > 0) this.patchBuildSnapshots(proxy, config, patchSnapshots);
+  },
+
+  /** 直接把隊伍快照送到雲端，補寫到雙方 wizard_id 與三名魔靈都吻合的戰報紀錄 */
+  patchBuildSnapshots(proxy, config, snapshots) {
+    if (!snapshots || snapshots.length === 0) return;
+    const opts = this.cfg(config);
+    const site = this.text(opts.siteURL).replace(/\/+$/, "");
+    const token = this.text(opts.token);
+    if (!site || !token) return;
+    this.post(`${site}/api/siege/builds`, token, { snapshots }, (err, status, body) => {
+      if (err) {
+        this.log(proxy, "warning", `補寫雲端戰報快照失敗：${err.message || err}`);
+        return;
+      }
+      if (status >= 200 && status < 300) {
+        let filled = 0;
+        try {
+          filled = this.num(JSON.parse(body).filled);
+        } catch {
+          /* ignore */
+        }
+        this.log(proxy, "success", `已補寫 ${filled} 場戰報的符文／神器快照`);
+      } else {
+        this.log(proxy, "warning", `補寫雲端戰報快照失敗：HTTP ${status} ${body || ""}`.trim());
+      }
+    });
   },
 
   /** 進入 replay 畫面時抓取雙方隊伍符文，並嘗試對應到已看過的戰報補上快照 */
