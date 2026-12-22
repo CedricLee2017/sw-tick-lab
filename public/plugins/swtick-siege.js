@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.5";
+const version = "1.5.6";
 
 module.exports = {
   pluginName,
@@ -389,7 +389,7 @@ module.exports = {
   /** 依 wizard_id + master id 記住一份快照，之後戰報出現同一隊時直接補上 */
   storeBuild(proxy, config, wizardId, snapshot, opts = {}) {
     if (this.cfg(config).snapshotBuilds === false) return;
-    if (!wizardId || !snapshot || snapshot.units.length === 0) return;
+    if (wizardId == null || wizardId < 0 || !snapshot || snapshot.units.length === 0) return;
     const masters = snapshot.units.map((unit) => unit.master).sort((a, b) => a - b).join("-");
     const key = `${wizardId}|${masters}`;
     const existingIndex = this.ctx.builds.findIndex((row) => row.key === key);
@@ -419,10 +419,16 @@ module.exports = {
     for (const master of sorted) {
       let best = null;
       for (const row of this.ctx.builds) {
-        if (row.wizardId !== wizardId) continue;
+        // wizardId = 0 是無法判斷玩家時的通用快照，只在找不到同玩家資料時墊底使用
+        if (row.wizardId !== wizardId && row.wizardId !== 0) continue;
         const unit = this.asArray(row.snapshot && row.snapshot.units).find((item) => item && item.master === master);
         if (!unit) continue;
-        if (!best || (row.snapshot.capturedAt || 0) > (best.snapshot.capturedAt || 0)) best = row;
+        const better =
+          !best ||
+          (row.wizardId === wizardId && best.wizardId !== wizardId) ||
+          ((row.snapshot.capturedAt || 0) > (best.snapshot.capturedAt || 0) &&
+            (row.wizardId === wizardId) === (best.wizardId === wizardId));
+        if (better) best = row;
       }
       if (!best) return null;
       const unit = this.asArray(best.snapshot.units).find((item) => item && item.master === master);
@@ -443,9 +449,11 @@ module.exports = {
     if (this.cfg(config).snapshotBuilds === false) return;
     const fallbackWizardId =
       this.num(resp.wizard_info && resp.wizard_info.wizard_id) ||
-      this.num(req && (req.target_wizard_id || req.wizard_id)) ||
+      this.num(resp.wizard_id) ||
+      this.num(req && req.target_wizard_id) ||
       0;
     const units = [];
+    let gearSeen = 0;
     let visited = 0;
     const seen = new Set();
     const walk = (node, depth) => {
@@ -455,23 +463,25 @@ module.exports = {
         for (const item of node) walk(item, depth + 1);
         return;
       }
-      const master = this.num(node.unit_master_id);
+      const master = this.num(
+        node.unit_master_id ?? node.master_id ?? node.unit_master ?? node.master,
+      );
       if (master > 0) {
-        const runes = this.asArray(node.runes);
-        const artifacts = this.asArray(node.artifacts);
+        const runes = this.asArray(node.runes ?? node.rune_list);
+        const artifacts = this.asArray(node.artifacts ?? node.artifact_list);
         if (runes.length > 0 || artifacts.length > 0) {
+          gearSeen += 1;
           const wizardId = this.num(node.wizard_id) || fallbackWizardId;
-          if (wizardId) {
-            const key = `${wizardId}|${this.num(node.unit_id) || `${master}:${units.length}`}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              units.push({ wizardId, unit: node });
-            }
+          const key = `${wizardId}|${this.num(node.unit_id) || `${master}:${units.length}`}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            units.push({ wizardId, unit: node });
           }
           return;
         }
       }
       for (const key of Object.keys(node)) {
+        if (key === "runes" || key === "artifacts") continue;
         const value = node[key];
         if (value && typeof value === "object") walk(value, depth + 1);
       }
@@ -481,7 +491,12 @@ module.exports = {
     } catch {
       return;
     }
-    if (units.length === 0) return;
+    if (units.length === 0) {
+      if (gearSeen > 0) {
+        this.log(proxy, "warning", `在 ${command || "封包"} 看到 ${gearSeen} 個含符文／神器的單位，但無法辨識魔靈編號`);
+      }
+      return;
+    }
     const capturedAt = this.num(resp.tvalue) || Math.floor(Date.now() / 1000);
     let stored = 0;
     for (const item of units) {
@@ -490,9 +505,12 @@ module.exports = {
       this.storeBuild(proxy, config, item.wizardId, snapshot, { batch: true });
       stored += 1;
     }
-    if (stored === 0) return;
+    if (stored === 0) {
+      if (gearSeen > 0) this.log(proxy, "warning", `從 ${command || "封包"} 找到符文資料但無法建立快照`);
+      return;
+    }
     this.saveBuildCache(config);
-    this.log(proxy, "debug", `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照`);
+    this.log(proxy, "info", `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照`);
     this.retryRecentBuilds(proxy, config);
   },
 
