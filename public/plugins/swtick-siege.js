@@ -17,9 +17,10 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const https = require("https");
+const zlib = require("zlib");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.7";
+const version = "1.5.8";
 
 module.exports = {
   pluginName,
@@ -460,16 +461,35 @@ module.exports = {
     const seen = new Set();
     const maxDepth = isReplay ? 18 : 10;
     const maxVisited = isReplay ? 150000 : 20000;
+    const tryDecodeText = (text) => {
+      const trimmed = text.trim();
+      if (!trimmed || trimmed.length < 12) return null;
+      const head = trimmed[0];
+      if (head === "{" || head === "[") return trimmed;
+      // 有些 replay_data 是 base64（可能再包一層 zlib / gzip）
+      if (!/^[A-Za-z0-9+/=\s]+$/.test(trimmed)) return null;
+      try {
+        let buf = Buffer.from(trimmed, "base64");
+        if (buf.length < 8) return null;
+        if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
+        else if ((buf[0] === 0x78 && (buf[1] === 0x9c || buf[1] === 0xda || buf[1] === 0x01))) buf = zlib.inflateSync(buf);
+        else if (buf.length > 4 && buf[0] === 0x28 && buf[1] === 0xb5 && buf[2] === 0x2f && buf[3] === 0xfd) buf = zlib.brotliDecompressSync(buf);
+        const out = buf.toString("utf8");
+        const first = out.trim()[0];
+        return first === "{" || first === "[" ? out : null;
+      } catch {
+        return null;
+      }
+    };
     const walk = (node, depth) => {
       if (node == null || depth > maxDepth || visited > maxVisited || units.length >= 120) return;
       if (typeof node === "string") {
-        // 有些 replay 封包把 replay_data 包成 JSON 字串，先解析再掃
+        // 有些 replay 封包把 replay_data 包成 JSON 字串（或 base64 + zlib），先解析再掃
         if (node.length > 10 && node.length < 5_000_000) {
-          const head = node.trimStart()[0];
-          if ((head === "{" || head === "[") && (node.includes("unit_master_id") || node.includes("runes") || node.includes("artifacts"))) {
+          const decoded = tryDecodeText(node);
+          if (decoded) {
             try {
-              const parsed = JSON.parse(node);
-              walk(parsed, depth + 1);
+              walk(JSON.parse(decoded), depth + 1);
             } catch {
               /* not JSON */
             }
@@ -525,11 +545,26 @@ module.exports = {
               const value = obj[key];
               if (Array.isArray(value)) return `${key}:array(${value.length})`;
               if (typeof value === "string") return `${key}:string(${value.length})`;
-              if (value && typeof value === "object") return `${key}:object(${Object.keys(value).slice(0, 6).join("/")})`;
+              if (value && typeof value === "object") return `${key}:object(${Object.keys(value).slice(0, 8).join("/")})`;
               return `${key}:${typeof value}`;
             })
             .join(", ");
-        this.log(proxy, "info", `掃描 ${command} 未找到符文資料：resp=[${shape(resp)}]${req && Object.keys(req).length ? ` req=[${shape(req)}]` : ""}`);
+        let extra = "";
+        const rd = resp.replay_data;
+        if (typeof rd === "string" && rd) {
+          extra += ` replay_data.head=${JSON.stringify(rd.slice(0, 100))}`;
+        }
+        const info = resp.replay_info && typeof resp.replay_info === "object" ? resp.replay_info : null;
+        if (info) {
+          extra += ` replay_info=[${shape(info)}]`;
+          const bi = info.battle_info && typeof info.battle_info === "object" ? info.battle_info : null;
+          if (bi) extra += ` battle_info=[${shape(bi)}]`;
+        }
+        this.log(
+          proxy,
+          "info",
+          `掃描 ${command} 未找到符文資料：resp=[${shape(resp)}]${extra}${req && Object.keys(req).length ? ` req=[${shape(req)}]` : ""}`,
+        );
       }
       return;
     }
@@ -546,7 +581,20 @@ module.exports = {
       return;
     }
     this.saveBuildCache(config);
-    this.log(proxy, "info", `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照`);
+    const byPlayer = new Map();
+    for (const item of units) {
+      const key = item.wizardId || 0;
+      byPlayer.set(key, (byPlayer.get(key) || 0) + 1);
+    }
+    const playerSummary = [...byPlayer.entries()]
+      .slice(0, 6)
+      .map(([id, count]) => `${id || "?"}:${count}`)
+      .join(", ");
+    this.log(
+      proxy,
+      "info",
+      `已從 ${command || "封包"} 取得 ${stored} 隻魔靈的符文／神器快照（玩家 ${playerSummary}）`,
+    );
     this.retryRecentBuilds(proxy, config);
   },
 
