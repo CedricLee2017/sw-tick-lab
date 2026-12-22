@@ -19,7 +19,7 @@ const http = require("http");
 const https = require("https");
 
 const pluginName = "SwTickSiegeLogger";
-const version = "1.5.2";
+const version = "1.5.3";
 
 module.exports = {
   pluginName,
