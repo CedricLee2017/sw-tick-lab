@@ -278,6 +278,10 @@ export function SiegeBattlesPanel() {
   const [result, setResult] = useState<"all" | "win" | "loss">("all");
   const [type, setType] = useState("all");
   const [guild, setGuild] = useState("all");
+  /** 列表檢視的成員／魔靈篩選（進行中或已結束的據點戰紀錄都適用） */
+  const [listMember, setListMember] = useState("all");
+  const [listOppMember, setListOppMember] = useState("all");
+  const [listMonster, setListMonster] = useState("all");
   const [page, setPage] = useState(0);
   const [detail, setDetail] = useState<SiegeBattle | null>(null);
   const [buildView, setBuildView] = useState<{
@@ -433,9 +437,24 @@ export function SiegeBattlesPanel() {
     [allBattles],
   );
 
+  /** 列表檢視的成員／敵方成員／魔靈篩選選項（只列出實際出現過的） */
+  const listFilterOptions = useMemo(
+    () => ({
+      members: siegeMemberOptions(allBattles, myGuild, true),
+      opponents: siegeMemberOptions(allBattles, myGuild, false),
+      monsters: monsterOptionsOf(allBattles),
+    }),
+    [allBattles, myGuild],
+  );
+
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
-    return allBattles.filter((battle) => {
+    const memberScoped = siegeFilterBattles(allBattles, myGuild, {
+      member: listMember,
+      oppMember: listOppMember,
+      monsterId: listMonster === "all" ? 0 : Number(listMonster),
+    });
+    return memberScoped.filter((battle) => {
       const win = siegeWinOf(battle, myGuild);
       if (result === "win" && !win) return false;
       if (result === "loss" && win) return false;
@@ -454,11 +473,20 @@ export function SiegeBattlesPanel() {
         .toLowerCase();
       return haystack.includes(term);
     });
-  }, [allBattles, q, result, type, guild, myGuild]);
+  }, [allBattles, q, result, type, guild, myGuild, listMember, listOppMember, listMonster]);
+
+  const listFiltered = listMember !== "all" || listOppMember !== "all" || listMonster !== "all";
 
   useEffect(() => {
     setPage(0);
-  }, [q, result, type, guild, scope]);
+  }, [q, result, type, guild, scope, listMember, listOppMember, listMonster]);
+
+  useEffect(() => {
+    // 切換「我的紀錄／公會紀錄」時重設列表的成員篩選，避免留著另一邊才有的成員
+    setListMember("all");
+    setListOppMember("all");
+    setListMonster("all");
+  }, [scope]);
 
   const pageRows = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -1083,9 +1111,75 @@ export function SiegeBattlesPanel() {
                 </div>
               </div>
 
+              <div className="row wrap siege-match-filters" style={{ gap: 8 }}>
+                <span className="tiny dim">篩選</span>
+                <select
+                  className="select"
+                  style={{ width: 170 }}
+                  value={listMember}
+                  onChange={(e) => setListMember(e.target.value)}
+                  title="只看某位公會成員的進攻 / 防守紀錄（進行中的據點戰也適用）"
+                >
+                  <option value="all">公會成員：全部</option>
+                  {listFilterOptions.members.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 170 }}
+                  value={listOppMember}
+                  onChange={(e) => setListOppMember(e.target.value)}
+                  title="只看對面特定公會成員的紀錄（進行中的據點戰也適用）"
+                >
+                  <option value="all">敵方成員：全部</option>
+                  {listFilterOptions.opponents.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 170 }}
+                  value={listMonster}
+                  onChange={(e) => setListMonster(e.target.value)}
+                  title="只看隊伍中含有這隻魔靈的紀錄"
+                >
+                  <option value="all">魔靈：全部</option>
+                  {listFilterOptions.monsters.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {listFiltered && (
+                  <>
+                    <span className="chip muted">
+                      {filtered.length} / {allBattles.length} 場
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => {
+                        setListMember("all");
+                        setListOppMember("all");
+                        setListMonster("all");
+                      }}
+                    >
+                      清除篩選
+                    </button>
+                  </>
+                )}
+              </div>
+
               {filtered.length === 0 ? (
                 <div className="empty" style={{ padding: "28px 16px" }}>
-                  還沒有據點戰紀錄。安裝外掛自動上傳，或把 3MDC JSON / full_log.txt 拖進來。
+                  {listFiltered || q.trim() || result !== "all" || type !== "all" || guild !== "all"
+                    ? "沒有符合篩選條件的紀錄，試試調整或「清除篩選」。"
+                    : "還沒有據點戰紀錄。安裝外掛自動上傳，或把 3MDC JSON / full_log.txt 拖進來。"}
                 </div>
               ) : (
                 <>
