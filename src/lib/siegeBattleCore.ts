@@ -392,13 +392,14 @@ export function mergeSiegeBattles(...lists: SiegeBattle[][]): SiegeBattle[] {
   return [...map.values()].sort((a, b) => (b.time || 0) - (a.time || 0));
 }
 
-/** 公會 rating_id → 常見牌位標籤（4003 = G1） */
+/**
+ * 公會 rating_id → 牌位標籤。
+ * 遊戲的 rating_id 是 3001–3003 = C1–C3、4001–4003 = G1–G3（例如 4003 = G3，不是 G1）。
+ */
 export function siegeRankLabel(rank: number): string {
-  if (rank >= 6000) return "G3";
-  if (rank >= 5000) return "G2";
-  if (rank >= 4000) return "G1";
-  if (rank >= 3000) return "C3";
-  if (rank >= 2000) return "C2";
-  if (rank >= 1000) return "C1";
+  const band = Math.floor(rank / 1000);
+  const tier = rank % 10;
+  if (band === 4 && tier >= 1 && tier <= 3) return `G${tier}`;
+  if (band === 3 && tier >= 1 && tier <= 3) return `C${tier}`;
   return rank > 0 ? `#${rank}` : "—";
 }

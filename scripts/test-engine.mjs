@@ -67,6 +67,7 @@ const {
   normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
+  siegeRankLabel,
   core30FourSetOf, findRtaCore30Candidates, optimizeRtaCore30,
   cleanRtaUnitWish, createEmptyRtaWish, rtaWishHasRequirements, rtaWishIsActive, rtaWishSetSummary,
   cleanRtaWishSpeedChain, createEmptyRtaWishSpeedChain,
@@ -4275,6 +4276,17 @@ check("siege: 同樣三方公會但時間不重疊（隔一週再遇）不合併
   const matches = buildSiegeMatches([], "-惡魔卡普拉-", [first, second]);
   assert.equal(matches.length, 2);
   assert.deepEqual(matches.map((match) => match.matchId), [2026121402000001, 2026120702000001]);
+});
+
+check("siege: 公會 rating_id 牌位標籤（4003 = G3）", () => {
+  assert.equal(siegeRankLabel(4003), "G3", "4003 是 G3（不是 G1）");
+  assert.equal(siegeRankLabel(4002), "G2");
+  assert.equal(siegeRankLabel(4001), "G1");
+  assert.equal(siegeRankLabel(3003), "C3");
+  assert.equal(siegeRankLabel(3002), "C2");
+  assert.equal(siegeRankLabel(3001), "C1");
+  assert.equal(siegeRankLabel(0), "—");
+  assert.equal(siegeRankLabel(1234), "#1234", "未知 rating_id 直接顯示編號，不要猜錯牌位");
 });
 
 check("siege: 進行中的對局不顯示名次 / 獎牌", () => {
