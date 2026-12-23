@@ -225,10 +225,13 @@ function makeUnit(
 /** 公會頁會用到的 API；FullLogger 裡沒有這些就代表這次沒抓到公會資料 */
 export const GUILD_COMMANDS = [
   "GetGuildInfo",
+  "GetGuildSiegeParticipationInfo",
+  "GetGuildSiegeContributeList",
   "GetGuildTestDeckDetail",
   "GetGuildTestDeckList",
   "GetGuildSiegeDefenseDeckListAlly",
   "GetGuildSiegeMatchupInfo",
+  "GetGuildSiegeMatchupInfoForFinished",
 ];
 
 export interface GuildBlock {

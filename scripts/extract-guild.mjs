@@ -19,10 +19,13 @@ import readline from "node:readline";
 
 const WANTED = new Set([
   "GetGuildInfo",
+  "GetGuildSiegeParticipationInfo",
+  "GetGuildSiegeContributeList",
   "GetGuildTestDeckDetail",
   "GetGuildTestDeckList",
   "GetGuildSiegeDefenseDeckListAlly",
   "GetGuildSiegeMatchupInfo",
+  "GetGuildSiegeMatchupInfoForFinished",
 ]);
 
 const args = process.argv.slice(2);
@@ -55,7 +58,16 @@ function trim(command, response) {
       },
     };
   }
-  if (command === "GetGuildSiegeMatchupInfo") {
+  if (command === "GetGuildSiegeParticipationInfo") {
+    return {
+      member_info_list: response.member_info_list,
+      wizard_info_list: response.wizard_info_list,
+    };
+  }
+  if (command === "GetGuildSiegeContributeList") {
+    return { wizard_info_list: response.wizard_info_list };
+  }
+  if (command === "GetGuildSiegeMatchupInfo" || command === "GetGuildSiegeMatchupInfoForFinished") {
     return {
       guild_list: response.guild_list,
       wizard_info_list: response.wizard_info_list,
