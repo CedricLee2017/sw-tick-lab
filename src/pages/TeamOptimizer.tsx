@@ -456,7 +456,7 @@ export default function TeamOptimizerPage() {
   const [resultCount, setResultCount] = useState<number>(saved?.resultCount ?? 20);
   const [optMode, setOptMode] = useState<OptimizeMode>(saved?.optMode ?? "team");
   /** 結果顯示方式：卡片或表格 */
-  const [resultView, setResultView] = useState<"cards" | "table">("cards");
+  const [resultView, setResultView] = useState<"cards" | "table">("table");
   /** 表格篩選 / 排序 / 分頁 */
   const [tableFilters, setTableFilters] = useState<TableFilter[]>([]);
   const [tableSort, setTableSort] = useState<TableSort>({ member: null, stat: "score", dir: "desc" });
@@ -1909,6 +1909,7 @@ export default function TeamOptimizerPage() {
       }
       setPlan(out.plan);
       setAltIndex(0);
+      setResultView("table");
       setOpenResults(new Set(out.plan.members.slice(0, 1).map((m) => m.unitId)));
       // 手機版：按下配隊後收合設定、直接帶到結果，省掉再往下滑一長段
       if (window.matchMedia("(max-width: 820px)").matches) {
@@ -2089,6 +2090,15 @@ export default function TeamOptimizerPage() {
   const tablePageSafe = Math.min(tablePage, tablePageCount - 1);
   const tablePageStart = tablePageSafe * TABLE_PAGE_SIZE;
   const tablePageRows = tableRows.slice(tablePageStart, tablePageStart + TABLE_PAGE_SIZE);
+
+  /** 在表格／手機清單點選一組後，切換到該組的符文卡片並帶到結果頂部 */
+  const openPlanCards = (index: number) => {
+    setAltIndex(index);
+    setResultView("cards");
+    window.setTimeout(() => {
+      document.getElementById("team-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
 
   return (
     <>
@@ -3556,7 +3566,7 @@ export default function TeamOptimizerPage() {
                 ))}
               </div>
 
-              <div className="table-scroll" style={{ marginTop: 6 }}>
+              <div className="table-scroll team-table-desktop" style={{ marginTop: 6 }}>
                 <table className="table team-table" style={{ minWidth: 150 + activePlan.members.length * 715 }}>
                   <thead>
                     <tr>
@@ -3615,7 +3625,8 @@ export default function TeamOptimizerPage() {
                         key={index}
                         className={altIndex === index ? "is-active" : undefined}
                         style={{ cursor: "pointer" }}
-                        onClick={() => setAltIndex(index)}
+                        title="點擊查看這組的符文卡片"
+                        onClick={() => openPlanCards(index)}
                       >
                         <td className="num"><b>#{index + 1}</b></td>
                         <td className="num">
@@ -3664,8 +3675,70 @@ export default function TeamOptimizerPage() {
                   </tbody>
                 </table>
               </div>
+
+              {tablePageRows.length > 0 ? (
+                <div className="team-combo-list">
+                  {tablePageRows.map(({ p, index }) => (
+                    <div
+                      key={index}
+                      role="button"
+                      tabIndex={0}
+                      className={`team-combo ${altIndex === index ? "is-active" : ""}`}
+                      title="點擊查看這組的符文卡片"
+                      onClick={() => openPlanCards(index)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openPlanCards(index);
+                        }
+                      }}
+                    >
+                      <div className="team-combo-head">
+                        <span className="team-combo-rank">#{index + 1}</span>
+                        <span className="team-combo-score">
+                          分數 <b className="gold">{Math.round(p.teamScore * 10) / 10}</b>
+                          <span className="dim"> / {totalWeight}</span>
+                        </span>
+                        <span className="team-combo-cta">看符文 ›</span>
+                      </div>
+                      <div className="team-combo-members">
+                        {p.members.map((m, mi) => {
+                          const dmg = skillDamageOf(m);
+                          return (
+                            <div key={mi} className="team-combo-member" style={accentVars(mi)}>
+                              <div className="team-combo-member-head">
+                                <MonsterIcon id={m.master} size={18} />
+                                <span className="team-combo-member-index">{mi + 1}</span>
+                                <span className="team-combo-member-name">{nameOf(m.unitId, m.master)}</span>
+                              </div>
+                              <div className="team-combo-stats">
+                                {TABLE_STATS.map((s) => {
+                                  const value = tableStatValue(m, s.key, dmg.value);
+                                  return (
+                                    <span key={s.key} className="team-combo-stat">
+                                      <span className="k">{s.label}</span>
+                                      <span className={`v mono ${s.key === "dmg" && dmg.actual ? "gold" : ""}`}>
+                                        {tableStatText(value, s.key)}
+                                      </span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="team-combo-list tiny dim" style={{ textAlign: "center", padding: 18 }}>
+                  沒有符合目前篩選條件的組合，請放寬下限 / 上限或清除篩選。
+                </div>
+              )}
+
               <div className="tiny dim" style={{ marginTop: 5 }}>
-                點表格列可切換到該組（再按上方「卡片」看完整符文）；點欄位標題可依該數值排序，再點一次切換高低。
+                點表格列（手機點組合卡）即會打開該組的符文卡片，再按上方「表格」可回來；點欄位標題可依該數值排序，再點一次切換高低。
                 每一隻魔靈的欄位都有自己的顏色與色塊邊框，滑過表格列時顏色會加深，方便追蹤數值。
                 「技能傷害」以自動挑選的技能（優先 S1～S3 的最高階技能）估算，滑過欄位可看技能名稱；搜尋目標改由「預設定位」與焦點決定。
               </div>
