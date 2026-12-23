@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Gauge, Layers, Loader2, Lock, Pin, Plus, RotateCcw, Save, Search,
-  Shirt, Trash2, Users, Wand2, Zap,
+  Shirt, Trash2, Users, Wand2, X, Zap,
 } from "lucide-react";
 import { monsterLabel, unitLabel, useLibrary, useStore, type DeckFav, type DeckFavUnit } from "../store";
 import { useSummary, type UnitView } from "../lib/accountStats";
 import { MonsterIcon, Modal, NumberInput, RuneCard, RuneBoard, StatRows, TickBadge, fmt, ArtifactCard } from "../components/ui";
 import { FocusEditor } from "../components/FocusEditor";
 import { MonsterPickerModal, sortMonsterEntries } from "../components/MonsterPicker";
-import { RUNE_SETS, SET_BY_ID, type StatKey } from "../lib/constants";
+import { RuneRestrictions } from "../components/RuneRestrictions";
+import { RUNE_SETS, SET_BY_ID, STAT_TYPES, type StatKey } from "../lib/constants";
 import { setSummary, speedForTick, statsForRunes } from "../lib/stats";
 import { deckSetupFromRunes } from "../lib/deckSetup";
 import {
@@ -513,6 +514,8 @@ export default function TeamOptimizerPage() {
   const [openFollow, setOpenFollow] = useState(false);
   /** 每隻魔靈目前在「進階調整」選中的分類（未選 = 數值） */
   const [advTabs, setAdvTabs] = useState<Record<number, MemberAdvTab>>({});
+  /** 符文限制（全域排除／鎖定／包括）說明視窗 */
+  const [restrictOpen, setRestrictOpen] = useState(false);
 
   const toggleMemberOpen = (index: number) =>
     setOpenMembers((prev) => {
@@ -1428,6 +1431,25 @@ export default function TeamOptimizerPage() {
     [account, teamIds, members.length, settings.excludedRunes, settings.lockedRunes],
   );
 
+  /** 每顆符文目前裝備在誰身上（用來解釋排除／鎖定／包括的影響） */
+  const runeOwner = useMemo(() => {
+    const m = new Map<number, string>();
+    if (!account) return m;
+    for (const u of account.units) for (const id of u.runes) m.set(id, unitLabel(u));
+    return m;
+  }, [account]);
+
+  const runeBrief = (id: number) => {
+    const r = runeMap.get(id);
+    if (!r) return `#${id}`;
+    return `#${r.slot} ${SET_BY_ID[r.set]?.name ?? `套裝${r.set}`} · ${STAT_TYPES[r.main.t]?.label ?? "?"} +${fmt(r.main.v)}`;
+  };
+
+  const excludedRunes = settings.excludedRunes ?? [];
+  const lockedRunes = settings.lockedRunes ?? [];
+  const includedRunes = settings.includedRunes ?? [];
+  const restrictionTotal = excludedRunes.length + lockedRunes.length + includedRunes.length;
+
   const owned = useMemo(() => {
     if (!summary) return [] as OwnedUnit[];
     const dup = new Map<number, number>();
@@ -2152,7 +2174,15 @@ export default function TeamOptimizerPage() {
               <Check size={13} /> 看結果
             </button>
           )}
-          <span className="chip gold">符文衝突 0</span>
+          <button
+            type="button"
+            className={`chip ${restrictionTotal > 0 ? "gold" : "muted"}`}
+            style={{ cursor: "pointer" }}
+            onClick={() => setRestrictOpen(true)}
+            title="查看目前全域排除／鎖定／包括的符文；這些限制會直接影響一鍵配隊"
+          >
+            <Lock size={11} /> 符文限制：排除 {excludedRunes.length} · 鎖定 {lockedRunes.length} · 包括 {includedRunes.length}
+          </button>
           <span className="chip muted">隊長技：速度</span>
           <span className="chip muted">{rta ? "RTA Tick 1.5%" : "一般 Tick 7%"}</span>
         </div>
@@ -3403,8 +3433,13 @@ export default function TeamOptimizerPage() {
           )}
 
           {activePlan.notes.length > 0 && (
-            <div className="tiny" style={{ color: "var(--gold, #f2c65c)", marginTop: 6 }}>
-              <AlertTriangle size={12} /> {activePlan.notes.join(" ")}
+            <div className="team-result-notes">
+              <div className="row" style={{ gap: 5, alignItems: "center", fontWeight: 700 }}>
+                <AlertTriangle size={13} /> 配隊條件已自動放寬（結果可能不符合原本的套裝／主屬性）
+              </div>
+              {activePlan.notes.map((note, ni) => (
+                <div key={ni} className="tiny" style={{ lineHeight: 1.6 }}>• {note}</div>
+              ))}
             </div>
           )}
 
@@ -3567,7 +3602,7 @@ export default function TeamOptimizerPage() {
               </div>
 
               <div className="table-scroll team-table-desktop" style={{ marginTop: 6 }}>
-                <table className="table team-table" style={{ minWidth: 150 + activePlan.members.length * 715 }}>
+                <table className="table team-table" style={{ minWidth: 150 + activePlan.members.length * 835 }}>
                   <thead>
                     <tr>
                       <th rowSpan={2}>#</th>
@@ -3588,7 +3623,7 @@ export default function TeamOptimizerPage() {
                       {activePlan.members.map((m, mi) => (
                         <th
                           key={mi}
-                          colSpan={TABLE_STATS.length}
+                          colSpan={TABLE_STATS.length + 1}
                           className="team-table-group-head"
                           style={accentVars(mi)}
                         >
@@ -3601,13 +3636,20 @@ export default function TeamOptimizerPage() {
                       ))}
                     </tr>
                     <tr>
-                      {activePlan.members.flatMap((m, mi) =>
-                        TABLE_STATS.map((s, si) => {
+                      {activePlan.members.flatMap((m, mi) => [
+                        <th
+                          key={`${mi}:sets`}
+                          className="team-table-subhead team-table-group-start team-table-sets-head"
+                          style={accentVars(mi)}
+                        >
+                          套裝
+                        </th>,
+                        ...TABLE_STATS.map((s) => {
                           const active = tableSort.member === mi && tableSort.stat === s.key;
                           return (
                             <th
                               key={`${mi}:${s.key}`}
-                              className={`team-table-subhead ${si === 0 ? "team-table-group-start" : ""}`}
+                              className="team-table-subhead"
                               style={{ cursor: "pointer", whiteSpace: "nowrap", ...accentVars(mi) }}
                               onClick={() => toggleHeaderSort(mi, s.key)}
                               title="點擊切換排序（再點一次切換高低）"
@@ -3616,7 +3658,7 @@ export default function TeamOptimizerPage() {
                             </th>
                           );
                         }),
-                      )}
+                      ])}
                     </tr>
                   </thead>
                   <tbody>
@@ -3635,39 +3677,50 @@ export default function TeamOptimizerPage() {
                         </td>
                         {p.members.flatMap((m, mi) => {
                           const dmg = skillDamageOf(m);
-                          return TABLE_STATS.map((s, si) => {
-                            const value = tableStatValue(m, s.key, dmg.value);
-                            return (
-                              <td
-                                key={`${mi}:${s.key}`}
-                                className={`num team-table-cell ${si === 0 ? "team-table-group-start" : ""}`}
-                                style={accentVars(mi)}
-                                title={
-                                  s.key === "dmg"
-                                    ? dmg.actual
-                                      ? `${dmg.name ?? "指定技能"}：依技能傷害目標算出的實際傷害`
-                                      : `${dmg.name ? `${dmg.name}：` : ""}以自動挑選的技能估算`
-                                    : undefined
-                                }
-                              >
-                                {s.key === "dmg" ? (
-                                  dmg.actual ? (
-                                    <b className="gold">{tableStatText(value, s.key)}</b>
+                          const setsText = setSummary(m.sets);
+                          return [
+                            <td
+                              key={`${mi}:sets`}
+                              className="team-table-cell team-table-group-start team-table-sets-cell"
+                              style={accentVars(mi)}
+                              title={setsText || "無套裝效果"}
+                            >
+                              {setsText || "—"}
+                            </td>,
+                            ...TABLE_STATS.map((s) => {
+                              const value = tableStatValue(m, s.key, dmg.value);
+                              return (
+                                <td
+                                  key={`${mi}:${s.key}`}
+                                  className="num team-table-cell"
+                                  style={accentVars(mi)}
+                                  title={
+                                    s.key === "dmg"
+                                      ? dmg.actual
+                                        ? `${dmg.name ?? "指定技能"}：依技能傷害目標算出的實際傷害`
+                                        : `${dmg.name ? `${dmg.name}：` : ""}以自動挑選的技能估算`
+                                      : undefined
+                                  }
+                                >
+                                  {s.key === "dmg" ? (
+                                    dmg.actual ? (
+                                      <b className="gold">{tableStatText(value, s.key)}</b>
+                                    ) : (
+                                      <span className="dim">{tableStatText(value, s.key)}</span>
+                                    )
                                   ) : (
-                                    <span className="dim">{tableStatText(value, s.key)}</span>
-                                  )
-                                ) : (
-                                  tableStatText(value, s.key)
-                                )}
-                              </td>
-                            );
-                          });
+                                    tableStatText(value, s.key)
+                                  )}
+                                </td>
+                              );
+                            }),
+                          ];
                         })}
                       </tr>
                     ))}
                     {tableRows.length === 0 && (
                       <tr>
-                        <td colSpan={2 + activePlan.members.length * TABLE_STATS.length} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>
+                        <td colSpan={2 + activePlan.members.length * (TABLE_STATS.length + 1)} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>
                           沒有符合目前篩選條件的組合，請放寬下限 / 上限或清除篩選。
                         </td>
                       </tr>
@@ -3710,6 +3763,9 @@ export default function TeamOptimizerPage() {
                                 <MonsterIcon id={m.master} size={18} />
                                 <span className="team-combo-member-index">{mi + 1}</span>
                                 <span className="team-combo-member-name">{nameOf(m.unitId, m.master)}</span>
+                                <span className="team-combo-member-sets" title={setSummary(m.sets) || "無套裝效果"}>
+                                  {setSummary(m.sets) || "—"}
+                                </span>
                               </div>
                               <div className="team-combo-stats">
                                 {TABLE_STATS.map((s) => {
@@ -4157,6 +4213,56 @@ export default function TeamOptimizerPage() {
       )}
 
       {/* 魔靈選擇（與 Speed Tick 相同的卡片式選單） */}
+      {restrictOpen && (
+        <Modal title="符文限制（全域）" onClose={() => setRestrictOpen(false)} width={760}>
+          <div className="hint" style={{ lineHeight: 1.7 }}>
+            這些設定會套用到一鍵配隊：
+            <b>排除</b>的符文完全不能用；
+            <b>鎖定</b>的符文只能留在目前裝備的魔靈（該魔靈不在這次隊伍時等於不能用）；
+            <b>包括</b>的符文會固定給目前裝備牠的隊員使用。
+          </div>
+
+          <div className="team-restrict-block">
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <b>鎖定（{lockedRunes.length}）</b>
+              {lockedRunes.length > 0 && (
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRuneFlag("locked", lockedRunes, false)}>
+                  清除全部鎖定
+                </button>
+              )}
+            </div>
+            <div className="rune-chip-list" style={{ marginTop: 6 }}>
+              {lockedRunes.length === 0 && <span className="tiny dim">目前沒有鎖定的符文</span>}
+              {lockedRunes.map((id) => {
+                const r = runeMap.get(id);
+                const inTeam = !!r && teamIds.includes(r.occupied);
+                return (
+                  <span key={id} className={`rune-chip ${inTeam ? "on" : ""}`}>
+                    {runeBrief(id)}
+                    <span className="dim tiny">
+                      {" "}{runeOwner.get(id) ?? "未裝備"}{inTeam ? "（本隊）" : "（不在本隊 → 不能用）"}
+                    </span>
+                    <button type="button" title="解除鎖定" onClick={() => setRuneFlag("locked", [id], false)}>
+                      <X size={10} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {ignoredIncludes.length > 0 && (
+            <div className="tiny" style={{ color: "var(--gold, #f2c65c)", marginTop: 8, lineHeight: 1.6 }}>
+              包括的符文中有 {ignoredIncludes.length} 顆目前裝備在不在這次隊伍的魔靈身上（或已不存在），一鍵配隊不會套用。
+            </div>
+          )}
+
+          <div style={{ marginTop: 10 }}>
+            <RuneRestrictions targetUnit={0} />
+          </div>
+        </Modal>
+      )}
+
       {pickerIndex >= 0 && (
         <MonsterPickerModal
           title={`選擇第 ${pickerIndex + 1} 隻魔靈`}

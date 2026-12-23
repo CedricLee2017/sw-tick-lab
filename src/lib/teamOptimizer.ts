@@ -11,7 +11,7 @@
  *
  * 模組本身是純函式，可在 Web Worker / Node 測試中執行。
  */
-import type { StatKey } from "./constants";
+import { SET_BY_ID, type StatKey } from "./constants";
 import {
   normalizeFocus,
   normalizeRequiredSets,
@@ -497,8 +497,21 @@ export function optimizeTeam(
     overrideIdx.push(idx);
     firstLists.push(r.builds);
     if (idx > 0 && r.builds.length > 0) {
+      const wanted = members[i].sets.filter((s) => s.set > 0 && s.count > 0);
+      const wantedText = wanted
+        .map((s) => `${SET_BY_ID[s.set]?.name ?? `套裝${s.set}`}×${s.count}`)
+        .join("＋") || "原本的套裝";
+      const four = wanted.find((s) => s.count >= 4);
+      const relaxedText =
+        idx === 1
+          ? "已放寬主屬性限制（套裝仍維持原設定）"
+          : idx === 2
+            ? four
+              ? `已放寬主屬性，且 2 件套允許破套：仍要求 ${SET_BY_ID[four.set]?.name ?? `套裝${four.set}`}×${four.count}，但另外 2 件可以是任何套裝（不一定是原指定的 2 件套）`
+              : "已放寬為不限套裝與主屬性"
+            : "已放寬為不限套裝與主屬性（結果可能使用雜套）";
       notes.push(
-        `${members[i].label ?? `魔靈 ${i + 1}`}：找不到原本的條件，已改為${ladder[idx].note}。`,
+        `${members[i].label ?? `魔靈 ${i + 1}`}：找不到同時符合「${wantedText}」＋指定主屬性＋速度／數值要求的配裝（也可能與全域排除／鎖定符文有關），${relaxedText}。`,
       );
     }
     if (r.builds.length === 0) {

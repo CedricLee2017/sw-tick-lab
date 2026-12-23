@@ -412,7 +412,29 @@ p { margin: 0; }
   color: rgba(var(--mc), .85);
 }
 .team-table .team-table-group-start { border-left: 1px solid rgba(var(--mc), .55); }
+.team-table .team-table-sets-head { text-align: left; min-width: 118px; }
+.team-table td.team-table-sets-cell {
+  min-width: 118px;
+  white-space: normal;
+  line-height: 1.35;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mc-c);
+}
 .team-table td.team-table-cell { background: rgba(var(--mc), .045); }
+.team-result-notes {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(242, 198, 92, .35);
+  border-radius: 8px;
+  background: rgba(242, 198, 92, .07);
+  color: var(--gold, #f2c65c);
+}
+.team-restrict-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+}
 .team-table tbody tr:hover td.team-table-cell { background: rgba(var(--mc), .13); }
 .team-table tbody tr.is-active td { background: rgba(242, 198, 92, .08); }
 .team-table tbody tr.is-active td.team-table-cell { background: rgba(var(--mc), .1); }
@@ -496,6 +518,18 @@ p { margin: 0; }
     font-weight: 800;
   }
   .team-combo-member-name { color: var(--mc-c); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .team-combo-member-sets {
+    margin-left: auto;
+    flex: 0 0 auto;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: rgba(var(--mc), .12);
+    color: var(--mc-c);
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
   .team-combo-stats { display: flex; flex-wrap: wrap; gap: 3px 4px; margin-top: 4px; }
   .team-combo-stat {
     display: inline-flex;
