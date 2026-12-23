@@ -1849,6 +1849,60 @@ check("3 隻都要暴走×4＋意志×2：符文剛好夠時不可被搶光而�
   assert.ok(plan.notes.every((n) => !n.includes("破套")), "不應誤報破套");
 });
 
+check("暴走意志＋高速＋百命：命中符文不可被熱門符文擠出候選池", () => {
+  // 每格同時有暴走與意志；命中符文速度較低、焦點分數也較低。
+  // 舊版先把「指定套裝 top4×2＋速度 top5」塞滿每格 10 顆名額，命中符文被切掉就誤判配不到。
+  const accRunes = [];
+  for (let slot = 1; slot <= 6; slot++) {
+    for (const set of [13, 15]) {
+      for (let k = 0; k < 9; k++) {
+        const accRune = k >= 5;
+        const spd = accRune ? 20 + (k - 5) : 40 + (k % 4) * 2;
+        const sec = [[8, spd], [9, 10]];
+        if (accRune) sec.push([12, 35], [2, 8]);
+        else sec.push([2, 20], [4, 12]);
+        accRunes.push({
+          rune_id: 780000 + set * 1000 + slot * 100 + k,
+          slot_no: slot,
+          set_id: set,
+          class: 6,
+          rank: 5,
+          upgrade_curr: 15,
+          pri_eff: [slot === 2 || slot === 6 ? 2 : slot === 4 ? 9 : 3, slot === 4 ? 58 : 140],
+          prefix_eff: [0, 0],
+          sec_eff: sec,
+        });
+      }
+    }
+  }
+  const parsed = parseAccountJSON(JSON.stringify({ unit_list: [], runes: accRunes, building_list: [] }), "acc.json");
+  assert.equal(parsed.error, undefined, parsed.error);
+  const plan = planOf(
+    optimizeTeam(
+      teamReq(1, {
+        runes: parsed.account.runes,
+        pool: 10,
+        topK: 60,
+        beamWidth: 24,
+        maxNodesPerSearch: 4_000_000,
+        members: [
+          mkTeamMember(900, {
+            sets: [{ set: 13, count: 4 }, { set: 15, count: 2 }],
+            mains: { 2: 2, 4: 9, 6: 2 },
+            min: { cr: 100, spd: speedForTick(5, false), acc: 100 },
+            focus: [{ key: "hp", weight: 6 }, { key: "atk", weight: 6 }, { key: "def", weight: 6 }, { key: "spd", weight: 6 }],
+          }),
+        ],
+      }),
+    ),
+  );
+  const m = plan.members[0];
+  assert.equal(m.sets[13], 4, "應保留暴走 ×4");
+  assert.equal(m.sets[15], 2, "應保留意志 ×2");
+  assert.ok(m.stats.acc >= 100, `命中只有 ${m.stats.acc}`);
+  assert.equal(plan.notes.length, 0, "不應放寬任何條件");
+});
+
 check("4 人 / 5 人：整隊符文仍不重複", () => {
   for (const size of [4, 5]) {
     const plan = planOf(optimizeTeam(teamReq(size)));

@@ -238,6 +238,8 @@ interface SearchOverride {
   minSpd?: number;
   /** 額外的戰鬥速度上限（攻擊順序用） */
   maxSpd?: number;
+  /** 覆寫每格候選符文數（找不到時加大候選池重試） */
+  pool?: number;
 }
 
 function searchOnce(
@@ -266,7 +268,7 @@ function searchOnce(
     max,
     // 隊伍模式固定不含公會技能；速度隊長技由 spec.leadSpd 逐隻帶入
     bonus: { ...req.bonus, leadSpd: spec.leadSpd, useGuild: false, grind: true },
-    pool: req.pool,
+    pool: over.pool ?? req.pool,
     allowEquipped: req.allowEquipped,
     targetUnit: spec.unitId,
     rta: req.rta,
@@ -450,18 +452,45 @@ export function optimizeTeam(
     { over: { mains: {}, sets: [], relaxSub: true }, note: "不限套裝與主屬性" },
   ];
 
+  /** 找不到時逐步加大每格候選符文數（最多 15 顆），增加湊齊套裝＋數值要求的機會 */
+  const boostedPools = (base: number): number[] => {
+    const out: number[] = [];
+    let next = Math.min(15, base + 4);
+    while (next > base && next <= 15) {
+      out.push(next);
+      if (next >= 15) break;
+      next = Math.min(15, next + 2);
+    }
+    return out;
+  };
+
   /** 從指定階梯開始往下試，直到找到候選為止（maxIdx 可限制最多放寬到哪一階） */
   const runLadder = (i: number, exclude: number[], k: number, startAt = 0, extra: SearchOverride = {}, maxIdx = ladder.length - 1) => {
     const ceiling = Math.max(0, Math.min(ladder.length - 1, maxIdx));
     let idx = Math.max(0, Math.min(ceiling, startAt));
-    let r = searchOnce(req, members[i], exclude, k, { ...ladder[idx].over, ...extra });
-    nodes += r.nodes;
-    truncated = truncated || r.truncated;
-    while (r.builds.length === 0 && idx < ceiling) {
-      idx++;
-      r = searchOnce(req, members[i], exclude, k, { ...ladder[idx].over, ...extra });
+    const tryLevel = (level: number) => {
+      const over = { ...ladder[level].over, ...extra };
+      let r = searchOnce(req, members[i], exclude, k, over);
       nodes += r.nodes;
       truncated = truncated || r.truncated;
+      // 指定套裝（第 0／1 階）找不到時，先別急著放寬條件，加大候選池再試一次
+      if (r.builds.length === 0 && level <= 1) {
+        for (const pool of boostedPools(req.pool)) {
+          const r2 = searchOnce(req, members[i], exclude, k, { ...over, pool });
+          nodes += r2.nodes;
+          truncated = truncated || r2.truncated;
+          if (r2.builds.length > 0) {
+            r = r2;
+            break;
+          }
+        }
+      }
+      return r;
+    };
+    let r = tryLevel(idx);
+    while (r.builds.length === 0 && idx < ceiling) {
+      idx++;
+      r = tryLevel(idx);
     }
     return { r, idx };
   };

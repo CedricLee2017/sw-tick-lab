@@ -582,65 +582,78 @@ export function optimize(req: OptRequest): OptResult {
       })
       .sort((a, b) => b.v - a.v);
 
-    // 名額有限（18 顆），先保留「維持可行」的少量符文，其餘全部給 FOCUS 排序。
-    // 不保留的話，真實帳號可能湊不出指定套裝或達不到速度下限。
-    const keep = new Map<number, Rune>();
-    const addTop = (arr: { r: Rune }[], n: number) => {
-      let added = 0;
-      for (const x of arr) {
-        if (added >= n) break;
-        if (keep.has(x.r.id)) continue;
-        keep.set(x.r.id, x.r);
-        added++;
-      }
-    };
-    for (const id of requiredIds) addTop(scored.filter((x) => x.r.set === id), 4);
-    for (const id of softIds) addTop(scored.filter((x) => x.r.set === id), 2);
-    if (speedTarget > 0) addTop([...scored].sort((a, b) => b.spd - a.spd), 5);
-
-    // 其他數值下限 / 上限：焦點排序可能把 15 顆候選塞滿速度符文，
-    // 造成「暴率 100%」之類的下限永遠湊不到。這裡各保留幾顆最能補該屬性的符文。
+    // 候選名額有限（依搜尋預算每格 9～15 顆）。先把「維持可行性」所需的符文
+    // 分成不同類別（每個指定套裝、速度、每項數值下限／上限、速度主屬性），
+    // 再「各類別輪流取一顆」直到名額用完，最後才用 FOCUS 排序補滿。
+    // 不能先把指定套裝＋速度塞滿名額才加入「命中下限」的符文，否則像
+    // 「暴走＋意志＋高速＋百命」時，命中符文會全部被切掉而誤判配不到。
     const statValueOf = (rune: Rune, key: StatKey) => {
       const one: Record<StatKey, number> = { hp: 0, atk: 0, def: 0, spd: 0, cr: 0, cd: 0, res: 0, acc: 0 };
       one[key] = 1;
       return runeValue(rune, one);
     };
+    const groups: Rune[][] = [];
+    const pushGroup = (arr: { r: Rune }[], n: number) => {
+      const out: Rune[] = [];
+      const seen = new Set<number>();
+      for (const x of arr) {
+        if (out.length >= n) break;
+        if (seen.has(x.r.id)) continue;
+        seen.add(x.r.id);
+        out.push(x.r);
+      }
+      if (out.length > 0) groups.push(out);
+    };
+    for (const id of requiredIds) pushGroup(scored.filter((x) => x.r.set === id), 5);
+    for (const id of softIds) pushGroup(scored.filter((x) => x.r.set === id), 3);
+    if (speedTarget > 0) pushGroup([...scored].sort((a, b) => b.spd - a.spd), 6);
     for (const [key, v] of Object.entries(min) as [StatKey, number][]) {
       if (key === "spd" || !(v > 0)) continue;
-      addTop([...scored].sort((a, b) => statValueOf(b.r, key) - statValueOf(a.r, key)), 3);
+      pushGroup([...scored].sort((a, b) => statValueOf(b.r, key) - statValueOf(a.r, key)), 4);
     }
     for (const [key, v] of Object.entries(max) as [StatKey, number][]) {
       if (key === "spd" || !(v > 0)) continue;
-      addTop([...scored].sort((a, b) => statValueOf(a.r, key) - statValueOf(b.r, key)), 2);
+      pushGroup([...scored].sort((a, b) => statValueOf(a.r, key) - statValueOf(b.r, key)), 3);
     }
-
-    addTop(scored, maxCand);
-
-    // 速度主屬性（2 號）：有速度目標時一定要留在候選池。
-    // 只按「符文提供的速度」排序時，主屬性速度但副屬性沒有速度的符文會被
-    // 副屬性速度更高的符文擠掉，造成「明明配得出來卻回報找不到」的假失敗。
-    const priority: Rune[] = [];
-    const pushUnique = (rune?: Rune) => {
-      if (rune && !priority.some((x) => x.id === rune.id)) priority.push(rune);
-    };
     // 速度上限（速度順序的下一隻）：保留幾顆最慢的，否則候選池全是快符文，
     // 會出現「上限 278 但每組都超過 278」的假失敗。
-    if (max.spd != null) {
-      [...scored].sort((a, b) => a.spd - b.spd).slice(0, 3).forEach((x) => pushUnique(x.r));
-    }
+    if (max.spd != null) pushGroup([...scored].sort((a, b) => a.spd - b.spd), 3);
+    // 速度主屬性（2 號）：有速度目標時一定要留在候選池。
     if (speedTarget > 0) {
       const spdMains = scored
         .filter((x) => x.r.main.t === SPD_TYPE)
         .sort((a, b) => b.spd - a.spd);
       if (requiredIds.size > 0) {
-        for (const id of requiredIds) {
-          spdMains.filter((x) => x.r.set === id).slice(0, 2).forEach((x) => pushUnique(x.r));
-        }
+        for (const id of requiredIds) pushGroup(spdMains.filter((x) => x.r.set === id), 3);
       } else {
-        spdMains.slice(0, 3).forEach((x) => pushUnique(x.r));
+        pushGroup(spdMains, 4);
       }
     }
-    for (const rune of keep.values()) pushUnique(rune);
+
+    const priority: Rune[] = [];
+    const priorityIds = new Set<number>();
+    const pushUnique = (rune?: Rune) => {
+      if (!rune || priorityIds.has(rune.id)) return;
+      priorityIds.add(rune.id);
+      priority.push(rune);
+    };
+    for (let round = 0; priority.length < maxCand; round++) {
+      let progressed = false;
+      for (const g of groups) {
+        if (priority.length >= maxCand) break;
+        const rune = g[round];
+        if (!rune) continue;
+        const before = priority.length;
+        pushUnique(rune);
+        if (priority.length > before) progressed = true;
+      }
+      const longest = groups.reduce((m, g) => Math.max(m, g.length), 0);
+      if (round >= longest || (!progressed && round >= longest + 1)) break;
+    }
+    for (const x of scored) {
+      if (priority.length >= maxCand) break;
+      pushUnique(x.r);
+    }
     const picked = priority.slice(0, maxCand);
     if (speedTarget > 0) {
       // 先搜尋速度最高的組合，較早找到可行解，後續剪枝才有效

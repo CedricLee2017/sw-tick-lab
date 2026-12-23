@@ -148,9 +148,9 @@ type BudgetKey = "fast" | "standard" | "full";
 type OwnedUnit = UnitView & { _dup: boolean };
 
 const BUDGETS: Record<BudgetKey, { label: string; pool: number; topK: number; beam: number; nodes: number; hint: string }> = {
-  fast: { label: "快速", pool: 9, topK: 36, beam: 28, nodes: 2_000_000, hint: "約 0.5–1 秒" },
-  standard: { label: "標準", pool: 10, topK: 60, beam: 48, nodes: 4_000_000, hint: "約 1–3 秒" },
-  full: { label: "完整", pool: 12, topK: 90, beam: 72, nodes: 8_000_000, hint: "約 3–8 秒" },
+  fast: { label: "快速", pool: 9, topK: 36, beam: 28, nodes: 2_000_000, hint: "每格 9 粒 · 約 0.5–1 秒" },
+  standard: { label: "標準", pool: 10, topK: 60, beam: 48, nodes: 4_000_000, hint: "每格 10 粒 · 約 1–3 秒" },
+  full: { label: "完整", pool: 12, topK: 90, beam: 72, nodes: 8_000_000, hint: "每格 12 粒 · 約 3–8 秒" },
 };
 
 const FOUR_SETS = RUNE_SETS.filter((s) => s.pieces === 4);
@@ -2280,6 +2280,7 @@ export default function TeamOptimizerPage() {
             自訂隊型會保存這台裝置的第一隊設定（出手順序、套裝 3×2／主屬性、面板速度或 Tick、面板下限）；不綁定魔靈，套用時再選隊員。
             「結果」可一次產生 5～100 組隊伍，翻頁瀏覽後再挑一組上符；數量越多，運算時間越長。
             「逐隻配＋排除」模式則把這個數量當成單隻魔靈的候選配裝數。
+            每格候選符文會優先保留各套裝、速度與每項數值上下限所需的符文；若指定套裝配不到，會自動把每格候選數加到最多 15 粒重試，之後才考慮放寬條件。
           </div>
         </details>
 
