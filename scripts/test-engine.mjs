@@ -1800,6 +1800,55 @@ check("3 人：每人 6 顆，整隊符文不重複", () => {
   assert.ok(plan.teamScore > 0, "隊伍分數應大於 0");
 });
 
+check("3 隻都要暴走×4＋意志×2：符文剛好夠時不可被搶光而錯誤破套", () => {
+  // 每格只有 3 顆（1–4 號暴走、5–6 號意志），三隻都要高速度下限：
+  // 最佳配裝會互相搶最快的符文，必須重新平衡分配，而不是解放套裝。
+  const vw = [];
+  for (let slot = 1; slot <= 6; slot++) {
+    const set = slot <= 4 ? 13 : 15;
+    for (let k = 0; k < 3; k++) {
+      vw.push({
+        rune_id: 750000 + slot * 100 + k,
+        slot_no: slot,
+        set_id: set,
+        class: 6,
+        rank: 5,
+        upgrade_curr: 15,
+        pri_eff: [slot === 2 || slot === 6 ? 2 : slot === 4 ? 9 : 3, slot === 4 ? 58 : 140],
+        prefix_eff: [0, 0],
+        sec_eff: [[8, 30 + k * 2], [9, 10], [2, 12], [4, 12]],
+      });
+    }
+  }
+  const parsed = parseAccountJSON(JSON.stringify({ unit_list: [], runes: vw, building_list: [] }), "vw.json");
+  assert.equal(parsed.error, undefined, parsed.error);
+  const minSpd = speedForTick(5, false);
+  const mk = (id) => mkTeamMember(id, {
+    sets: [{ set: 13, count: 4 }, { set: 15, count: 2 }],
+    mains: { 2: 2, 4: 9, 6: 2 },
+    min: { cr: 100, spd: minSpd },
+    focus: [{ key: "hp", weight: 6 }, { key: "atk", weight: 6 }, { key: "def", weight: 6 }, { key: "spd", weight: 6 }],
+  });
+  const plan = planOf(
+    optimizeTeam(
+      teamReq(3, {
+        runes: parsed.account.runes,
+        members: [mk(900), mk(901), mk(902)],
+        pool: 10,
+        topK: 60,
+        beamWidth: 48,
+        maxNodesPerSearch: 4_000_000,
+      }),
+    ),
+  );
+  assert.equal(new Set(plan.members.flatMap((m) => m.runeIds)).size, 18, "整隊符文不可重複");
+  for (const m of plan.members) {
+    assert.equal(m.sets[13], 4, "每隻都應保留暴走 ×4");
+    assert.equal(m.sets[15], 2, "每隻都應保留意志 ×2");
+  }
+  assert.ok(plan.notes.every((n) => !n.includes("破套")), "不應誤報破套");
+});
+
 check("4 人 / 5 人：整隊符文仍不重複", () => {
   for (const size of [4, 5]) {
     const plan = planOf(optimizeTeam(teamReq(size)));

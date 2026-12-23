@@ -450,13 +450,14 @@ export function optimizeTeam(
     { over: { mains: {}, sets: [], relaxSub: true }, note: "不限套裝與主屬性" },
   ];
 
-  /** 從指定階梯開始往下試，直到找到候選為止 */
-  const runLadder = (i: number, exclude: number[], k: number, startAt = 0, extra: SearchOverride = {}) => {
-    let idx = Math.max(0, Math.min(ladder.length - 1, startAt));
+  /** 從指定階梯開始往下試，直到找到候選為止（maxIdx 可限制最多放寬到哪一階） */
+  const runLadder = (i: number, exclude: number[], k: number, startAt = 0, extra: SearchOverride = {}, maxIdx = ladder.length - 1) => {
+    const ceiling = Math.max(0, Math.min(ladder.length - 1, maxIdx));
+    let idx = Math.max(0, Math.min(ceiling, startAt));
     let r = searchOnce(req, members[i], exclude, k, { ...ladder[idx].over, ...extra });
     nodes += r.nodes;
     truncated = truncated || r.truncated;
-    while (r.builds.length === 0 && idx + 1 < ladder.length) {
+    while (r.builds.length === 0 && idx < ceiling) {
       idx++;
       r = searchOnce(req, members[i], exclude, k, { ...ladder[idx].over, ...extra });
       nodes += r.nodes;
@@ -504,7 +505,7 @@ export function optimizeTeam(
       const four = wanted.find((s) => s.count >= 4);
       const relaxedText =
         idx === 1
-          ? "已放寬主屬性限制（套裝仍維持原設定）"
+          ? "已放寬為不限主屬性（套裝仍維持原設定）"
           : idx === 2
             ? four
               ? `已放寬主屬性，且 2 件套允許破套：仍要求 ${SET_BY_ID[four.set]?.name ?? `套裝${four.set}`}×${four.count}，但另外 2 件可以是任何套裝（不一定是原指定的 2 件套）`
@@ -523,6 +524,16 @@ export function optimizeTeam(
     }
   }
 
+  /**
+   * 每隻魔靈的「嚴格套裝上限」：
+   * - 若這隻自己找得到指定套裝（第 0 階）或只需放寬主屬性（第 1 階），
+   *   之後所有補位／多樣化搜尋都不得再往下放寬到破套（第 2 階）。
+   * - 只有當這隻連單獨都配不到指定套裝時（overrideIdx >= 2），才允許破套。
+   * 這樣才不會因為隊友暫時搶走符文，就錯誤地把可達成的套裝解放掉。
+   */
+  const setCeilingOf = (i: number) => (overrideIdx[i] <= 1 ? 1 : ladder.length - 1);
+  const strictSetsFeasible = overrideIdx.every((idx) => idx <= 1);
+
   // 第二輪：排除「與其他魔靈重疊」的符文，補足多樣性
   const finalLists: TopBuild[][] = firstLists.map((l) => [...l]);
   if (diversify && firstK < topK) {
@@ -537,7 +548,7 @@ export function optimizeTeam(
       }
       if (extra.size === 0) continue;
       onProgress?.({ stage: "candidates", member: i, total: n });
-      const { r } = runLadder(i, [...extra], topK - firstK, overrideIdx[i]);
+      const { r } = runLadder(i, [...extra], topK - firstK, overrideIdx[i], {}, setCeilingOf(i));
       finalLists[i] = dedupeBuilds([...finalLists[i], ...r.builds]);
     }
   }
@@ -610,6 +621,63 @@ export function optimizeTeam(
       return cands[a].length - cands[b].length || members[b].weight - members[a].weight;
     });
 
+  /**
+   * 嚴格套裝的補位搜尋（DFS）：
+   * 當 Beam 的精簡狀態全部互相搶同一批符文（例如三隻都要暴走＋意志＋高速），
+   * 後面的魔靈會找不到不重複的符文。這時不能直接解放套裝，而是逐隻重新用
+   * 「已用符文排除」的方式找下一組指定套裝配裝，必要時回溯前面的魔靈換一組，
+   * 真的找不到才交給放寬階梯。只在所有成員都做得到指定套裝時啟用。
+   */
+  const findStrictAssignment = (): State | null => {
+    if (!strictSetsFeasible) return null;
+    const picks = new Array<Candidate | null>(n).fill(null);
+    const used = new Set<number>();
+    const deadline = Date.now() + 4000;
+    const maxCalls = 260;
+    let calls = 0;
+    const dfs = (depth: number): boolean => {
+      if (depth === n) return true;
+      if (calls >= maxCalls || Date.now() > deadline) return false;
+      const mi = order[depth];
+      const remain = n - depth;
+      // 倒數第二隻要多留一些不同配法給最後一隻；最後一隻只需找一組可行解
+      const branchK = remain <= 1 ? 4 : remain === 2 ? 72 : 48;
+      const partial: State = { picks, used, total: 0, eff: 0, spd: 0, keys: [] };
+      calls++;
+      const { r } = runLadder(mi, [...used], branchK, overrideIdx[mi], orderBounds(mi, partial), 1);
+      for (const b of r.builds) {
+        if (calls > maxCalls || Date.now() > deadline) return false;
+        const c = toCandidate(b, mi, members[mi], runeById, requiredOf(mi), req.intangible);
+        c.norm = bestRaw[mi] > 0 ? Math.min(1, c.value / bestRaw[mi]) : 0;
+        c.contribution = c.weight * c.norm;
+        picks[mi] = c;
+        for (const id of c.runeIds) used.add(id);
+        if (remain === 1 || dfs(depth + 1)) return true;
+        for (const id of c.runeIds) used.delete(id);
+        picks[mi] = null;
+      }
+      return false;
+    };
+    if (!dfs(0)) return null;
+    const allUsed = new Set<number>();
+    const keys = new Array<number>(n).fill(0);
+    let total = 0;
+    let eff = 0;
+    let spd = 0;
+    for (let i = 0; i < n; i++) {
+      const c = picks[i];
+      if (!c) return null;
+      keys[rankOf[i]] = c.norm;
+      total += c.contribution;
+      eff += c.eff;
+      spd += c.stats.spd;
+      for (const id of c.runeIds) allUsed.add(id);
+      // 把修復找到的配裝也加入候選，讓後續邏輯可沿用
+      if (!cands[i].some((x) => x.runeIds.join(",") === c.runeIds.join(","))) cands[i].push(c);
+    }
+    return { picks, used: allUsed, total, eff, spd, keys };
+  };
+
   // ── Stage B：Beam Search ──
   let states: State[] = [
     {
@@ -680,6 +748,7 @@ export function optimizeTeam(
           Math.max(8, topK),
           overrideIdx[mi],
           orderBounds(mi, baseState),
+          setCeilingOf(mi),
         );
         const fresh = r.builds
           .map((b) => toCandidate(b, mi, members[mi], runeById, requiredOf(mi), req.intangible))
@@ -699,6 +768,22 @@ export function optimizeTeam(
     }
 
     if (next.length === 0) {
+      // 先嘗試在「不改套裝」的前提下重新分配符文（可回溯前面的魔靈換配法）
+      const repaired = findStrictAssignment();
+      if (repaired) {
+        return {
+          ok: true,
+          plan: {
+            ...toPlan(repaired, members),
+            alternatives: [],
+            nodes,
+            searchMs: Date.now() - t0,
+            truncated,
+            candidates,
+            notes,
+          },
+        };
+      }
       const who = members[mi].label ?? `第 ${mi + 1} 隻`;
       if (orderMode && orderRejected > 0) {
         // 找出是哪一對順序 / 速度下限卡住，直接告訴使用者要調哪一隻
