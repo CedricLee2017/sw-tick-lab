@@ -554,7 +554,7 @@ export default function TeamOptimizerPage() {
     if (!allTemplates.some((t) => t.id === templateId)) setTemplateId("custom");
   }, [teamPresetsReady, allTemplates, templateId]);
 
-  // 預設定位被刪除時，正在使用它的成員回到內建定位（要等讀取完成才判斷，避免誤清）
+  // 預設定位被刪除時，正在使用它的成員回到角色預設稱呼（要等讀取完成才判斷，避免誤清）
   useEffect(() => {
     if (!presetsReady) return;
     const ids = new Set(presets.map((p) => p.id));
@@ -1008,7 +1008,7 @@ export default function TeamOptimizerPage() {
     setMembers((prev) =>
       prev.map((m, j) => {
         if (j !== i) return m;
-        // 手動改到定位相關欄位時，視為偏離原本的預設定位，名稱回到內建定位
+        // 手動改到定位相關欄位時，視為偏離原本的預設定位，名稱回到角色預設稱呼
         const drifted = !!m.presetId && !("presetId" in patch) && PRESET_FIELDS.some((key) => key in patch);
         return {
           ...m,
@@ -1030,31 +1030,6 @@ export default function TeamOptimizerPage() {
     setPlan(null);
     resetSequence();
     notify(`已重置 ${v ? unitLabel(v.unit) : "這隻魔靈"} 的所有設定（定位：自由）`);
-  };
-
-  /** 套用內建定位的完整配裝；套用後仍可手動調整任何欄位 */
-  const applyBuiltinRole = (i: number, role: TeamRole) => {
-    const setup = roleSetup(role);
-    updateMember(i, {
-      presetId: undefined,
-      role,
-      title: setup.title,
-      weight: setup.weight,
-      set4: setup.set4,
-      set2: setup.set2,
-      set2b: 0,
-      set2c: 0,
-      mains: { ...setup.mains },
-      min: { ...setup.min },
-      max: {},
-      panelExtraMax: 0,
-      tick: setup.tick,
-      speedMode: setup.tick > 0 ? "tick" : "panel",
-      focus: setup.focus.map((f) => ({ ...f })),
-      boostPct: 0,
-      speedBuff: false,
-    });
-    notify(`已套用定位「${TEAM_ROLE_LABELS[role]}」的配裝設定`);
   };
 
   /** 套用內建的「預設定位」（T5 防後手等）；套用後仍可手動調整 */
@@ -2262,7 +2237,7 @@ export default function TeamOptimizerPage() {
             ? `builtin:${builtinPreset.id}`
             : appliedPreset
               ? `preset:${appliedPreset.id}`
-              : `role:${m.role}`;
+              : "";
           return (
             <Fragment key={i}>
               {isTeamStart && (
@@ -2378,20 +2353,16 @@ export default function TeamOptimizerPage() {
                       if (value.startsWith("preset:")) {
                         const preset = presets.find((p) => p.id === value.slice(7));
                         if (preset) applyRolePreset(i, preset);
-                        return;
                       }
-                      applyBuiltinRole(i, value.slice(5) as TeamRole);
                     }}
-                    title="選一個定位就會套用它的套裝、主屬性、下限、速度 Tick 與焦點；套用後仍可自由調整"
+                    title="選一個預設定位就會套用它的套裝、主屬性、下限、速度 Tick 與焦點；套用後仍可自由調整"
                   >
+                    {!presetSelection && (
+                      <option value="" disabled>自訂（未套用定位）</option>
+                    )}
                     <optgroup label="預設定位">
                       {BUILTIN_ROLE_PRESETS.map((p) => (
                         <option key={p.id} value={`builtin:${p.id}`}>{p.name}</option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="內建定位">
-                      {(Object.keys(TEAM_ROLE_LABELS) as TeamRole[]).map((r) => (
-                        <option key={r} value={`role:${r}`}>{TEAM_ROLE_LABELS[r]}</option>
                       ))}
                     </optgroup>
                     {presets.length > 0 && (
