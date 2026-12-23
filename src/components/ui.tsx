@@ -290,9 +290,9 @@ export function RuneCard({
   usage?: EquipUsage;
   /** 卡片底部的附加內容（例如精煉建議） */
   children?: ReactNode;
-  /** 覆寫顯示的效率 %（例如「無視固攻防」版本） */
+  /** 覆寫顯示的效率 %（例如特殊頁面自訂公式） */
   effOverride?: number;
-  /** 效率的補充說明（顯示在數值旁，例如「不計固攻防」） */
+  /** 效率的補充說明（顯示在數值旁） */
   effNote?: string;
   /** 自行分類（標籤）名稱，顯示在卡片上方 */
   tags?: string[];
@@ -301,7 +301,8 @@ export function RuneCard({
   const gradeClass = rune.grade >= 5 ? "legendary" : rune.grade === 4 ? "hero" : rune.grade === 3 ? "rare" : "";
   const stars = ["", "★", "★★", "★★★", "★★★★", "★★★★★", "★★★★★★"][rune.grade] ?? "";
   const showSubs = !compact || detail;
-  const eff = Math.round(effOverride ?? rune.eff);
+  const eff = effOverride ?? rune.eff;
+  const effMax = Math.max(eff, rune.effMax ?? eff);
   const score = runeScore(rune);
   const rank = useRuneRank(rune.id);
   const rankIndex = useRankIndex();
@@ -356,6 +357,9 @@ export function RuneCard({
               <Ban size={11} />
             </button>
           )}
+          <span className="rune-slot" title="SWOP 符文效率（含精煉；可在符文頁調整權重）">
+            {eff.toFixed(1)}%
+          </span>
           <span className="rune-slot" title="遊戲內符文分數（副屬性＋固有屬性，含精煉）">
             ◆ {score}
           </span>
@@ -406,8 +410,12 @@ export function RuneCard({
           <div className="rune-meta-row"><span>原裝備</span><b title={owner || "未裝備"}>{owner || "未裝備"}</b></div>
           <div className="rune-meta-row"><span>遊戲分數</span><b className="gold">◆ {score}</b></div>
           <div className="rune-meta-row">
-            <span>效率{effNote ? <span className="dim tiny"> {effNote}</span> : null}</span>
-            <b className="gold">{eff}%</b>
+            <span>效率（SWOP）{effNote ? <span className="dim tiny"> {effNote}</span> : null}</span>
+            <b className="gold">{eff.toFixed(1)}%</b>
+          </div>
+          <div className="rune-meta-row">
+            <span>效率上限（+12 前）</span>
+            <b title="其餘強化次數都跳最大值時的效率（SWOP Eff.% Max）">{effMax.toFixed(1)}%</b>
           </div>
           <div className="bar" style={{ height: 4 }}><i style={{ width: `${Math.min(100, Math.max(0, eff))}%` }} /></div>
         </div>

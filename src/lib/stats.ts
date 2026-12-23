@@ -55,38 +55,122 @@ export function baseStats(m: Monster, stars = 6, level = 40): BaseStats {
   };
 }
 
-/** 忽略固定攻擊（3）與固定防禦（5）：分子分母都不計，用來避開固定值虛高的效率 */
-const IGNORED_FLAT_ATK_DEF_TYPES = new Set([3, 5]);
-/** 忽略固定體力（1）、固定攻擊（3）與固定防禦（5） */
-const IGNORED_FLAT_ALL_TYPES = new Set([1, 3, 5]);
+/** 主屬性 6★ 最大值表（依屬性 type，g1→g6；與 SWOP / SWEX 一致） */
+const MAIN_STAT_MAX: Record<number, number[]> = {
+  // index 0 不使用；1~6 = g1~g6
+  1: [0, 804, 1092, 1380, 1704, 2088, 2448],
+  2: [0, 18, 20, 38, 43, 51, 63],
+  3: [0, 54, 74, 93, 113, 135, 160],
+  4: [0, 18, 20, 38, 43, 51, 63],
+  5: [0, 54, 74, 93, 113, 136, 160],
+  6: [0, 18, 20, 38, 43, 51, 63],
+  8: [0, 18, 19, 25, 30, 39, 42],
+  9: [0, 18, 20, 37, 41, 47, 58],
+  10: [0, 20, 37, 43, 58, 65, 80],
+  11: [0, 18, 20, 38, 44, 51, 64],
+  12: [0, 18, 20, 38, 44, 51, 64],
+};
 
-export interface EfficiencyOptions {
-  /** 忽略固定攻擊 / 固定防禦（分子與分母都不計入） */
-  ignoreFlatAtkDef?: boolean;
-  /** 忽略固定體力 / 固定攻擊 / 固定防禦（分子與分母都不計入） */
-  ignoreFlatAll?: boolean;
+/** 符文效率各屬性權重（key = 屬性 type id，1~12） */
+export type RuneEffWeights = Record<number, number>;
+
+/** SWOP 預設效率權重：固定體力／攻擊／防禦 0.5，其他屬性 1 */
+export const SWOP_EFFICIENCY_WEIGHTS: RuneEffWeights = {
+  1: 0.5,
+  2: 1,
+  3: 0.5,
+  4: 1,
+  5: 0.5,
+  6: 1,
+  8: 1,
+  9: 1,
+  10: 1,
+  11: 1,
+  12: 1,
+};
+
+/** 效率權重面板顯示順序與名稱（與 SWOP 的 EFFICIENCY WEIGHTS 相同） */
+export const EFFICIENCY_WEIGHT_OPTIONS: { t: number; label: string; en: string }[] = [
+  { t: 1, label: "固定體力", en: "HP flat" },
+  { t: 2, label: "體力%", en: "HP%" },
+  { t: 3, label: "固定攻擊", en: "ATK flat" },
+  { t: 4, label: "攻擊%", en: "ATK%" },
+  { t: 5, label: "固定防禦", en: "DEF flat" },
+  { t: 6, label: "防禦%", en: "DEF%" },
+  { t: 8, label: "速度", en: "SPD" },
+  { t: 9, label: "暴擊率", en: "CRate" },
+  { t: 10, label: "暴擊傷害", en: "CDmg" },
+  { t: 12, label: "效果命中", en: "ACC" },
+  { t: 11, label: "效果抵抗", en: "RES" },
+];
+
+/** 把任何來源的權重（含舊版 settings 或字串 key）補齊並限制在 0~3 */
+export function normalizeEfficiencyWeights(
+  weights?: Partial<Record<number | string, number>> | null,
+): RuneEffWeights {
+  const out: RuneEffWeights = { ...SWOP_EFFICIENCY_WEIGHTS };
+  if (!weights) return out;
+  const raw = weights as Record<string, unknown>;
+  for (const key of Object.keys(out)) {
+    const t = Number(key);
+    const v = raw[key] ?? raw[t];
+    if (v !== undefined && v !== null && Number.isFinite(Number(v))) {
+      out[t] = Math.max(0, Math.min(3, Number(v)));
+    }
+  }
+  return out;
 }
 
-/** 符文效率（0~100+，以該星級每條副屬最大值為基準） */
+let activeEfficiencyWeights: RuneEffWeights = { ...SWOP_EFFICIENCY_WEIGHTS };
+
+export function getActiveEfficiencyWeights(): RuneEffWeights {
+  return { ...activeEfficiencyWeights };
+}
+
+/** 設定目前套用到所有效率計算的權重（由 store 在載入設定 / 調整權重時呼叫） */
+export function setActiveEfficiencyWeights(
+  weights?: Partial<Record<number | string, number>> | null,
+): RuneEffWeights {
+  activeEfficiencyWeights = normalizeEfficiencyWeights(weights);
+  return { ...activeEfficiencyWeights };
+}
+
+/**
+ * 符文效率（與 SWOP 相同的公式，Barion 2.8 基準）：
+ *
+ *   ratio = 主屬性最大值（依星級 ÷ 6★ 最大值）
+ *         + Σ(每條副屬性(含精煉) × 屬性權重 ÷ 6★ 同屬性最大值)
+ *         + 固有屬性 × 屬性權重 ÷ 6★ 同屬性最大值
+ *   current = ratio ÷ 2.8 × 100%
+ *
+ * 預設權重：固定體力／攻擊／防禦 0.5，其他屬性 1（可在符文頁調整）。
+ * max 會再加上 +12 前尚未取得的強化次數（每少一次 +0.2 ÷ 2.8 × 100%）。
+ */
 export function runeEfficiency(
   rune: Rune,
   includeGrind = false,
-  opts: EfficiencyOptions = {},
+  weights: Partial<Record<number | string, number>> = activeEfficiencyWeights,
 ): { current: number; max: number } {
-  const g = `g${Math.min(6, Math.max(1, rune.grade || 6))}`;
-  const ignoreFlat = opts.ignoreFlatAll ? IGNORED_FLAT_ALL_TYPES : opts.ignoreFlatAtkDef ? IGNORED_FLAT_ATK_DEF_TYPES : null;
-  let cur = 0;
-  let max = 0;
-  const add = (t: number, v: number) => {
-    if (ignoreFlat && ignoreFlat.has(t)) return;
+  const w = weights === activeEfficiencyWeights ? activeEfficiencyWeights : normalizeEfficiencyWeights(weights);
+  const grade = Math.min(6, Math.max(1, rune.grade || 6));
+  let ratio = 0;
+
+  const mainMax = MAIN_STAT_MAX[rune.main.t];
+  if (mainMax) ratio += mainMax[grade] / mainMax[6];
+
+  const add = (t: number, value: number) => {
     const name = MAX_STAT_NAME[t];
-    if (!name || !SUB_STAT_MAX[name]) return;
-    cur += v;
-    max += SUB_STAT_MAX[name][g];
+    const max = name ? SUB_STAT_MAX[name]?.g6 : undefined;
+    if (!max) return;
+    ratio += (value * (w[t] ?? 1)) / max;
   };
-  for (const s of rune.subs) add(s.t, s.v + (includeGrind ? s.g : 0));
+  for (const s of rune.subs) add(s.t, s.v + (includeGrind ? (s.g ?? 0) : 0));
   if (rune.prefix?.t) add(rune.prefix.t, rune.prefix.v);
-  return { current: max > 0 ? (cur / max) * 100 : 0, max: 100 };
+
+  const current = (ratio / 2.8) * 100;
+  const missingRolls = Math.max(Math.ceil((12 - (rune.level ?? 0)) / 3), 0);
+  const max = current + ((missingRolls * 0.2) / 2.8) * 100;
+  return { current, max };
 }
 
 /**

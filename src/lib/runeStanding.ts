@@ -6,7 +6,7 @@ import type { Rune } from "./types";
  * 符文定位（Rune Standing）
  *
  * 不看符分、也不看「每條都滿值」的理論上限，只做三件事：
- *  1. 效率：每條副屬的值 ÷ 該屬性的最大值（固定體力 / 攻擊 / 防禦不計）
+ *  1. 效率：SWOP 公式（主屬性依星級 + 副屬×權重÷6★上限 + 固有，÷2.8；固定三圍權重 0.5）
  *  2. 精煉：Top N 裡有多少顆「英雄精滿」「傳說精滿」
  *  3. 公會：已裝備符文的平均效率，與成員比較
  */
@@ -14,8 +14,8 @@ import type { Rune } from "./types";
 /** 預設取效率最高的前 N 顆（與 SWGT 的 Top 400 對齊） */
 export const STANDING_LIMIT = 400;
 
-/** 門檻分佈用的效率門檻 */
-export const STANDING_THRESHOLDS = [90, 85, 80, 75] as const;
+/** 門檻分佈用的效率門檻（SWOP 公式下 6★ 常見 90~110%） */
+export const STANDING_THRESHOLDS = [110, 100, 90, 80] as const;
 
 export interface StandingPoint {
   rune: Rune;
@@ -33,9 +33,9 @@ export interface StandingPoint {
   effLegend: number;
 }
 
-/** 單顆符文的定位效率：含精煉、忽略固定體力 / 攻擊 / 防禦 */
+/** 單顆符文的定位效率：含精煉、SWOP 公式（預設固定體攻防權重 0.5） */
 export function standingEff(rune: Rune): number {
-  return runeEfficiency(rune, true, { ignoreFlatAll: true }).current;
+  return runeEfficiency(rune, true).current;
 }
 
 /** 一顆符文的精煉狀態：英雄 / 傳說是否精滿、精滿後效率 */
@@ -71,9 +71,8 @@ export function grindState(rune: Rune): {
     if (g < grindStoneMax(s.t, 5, rune.ancient)) legendDone = false;
   }
 
-  const opts = { ignoreFlatAll: true } as const;
-  const effHero = runeEfficiency({ ...rune, subs: withGrind((t) => grindStoneMax(t, 4, rune.ancient)) }, true, opts).current;
-  const effLegend = runeEfficiency({ ...rune, subs: withGrind((t) => grindStoneMax(t, 5, rune.ancient)) }, true, opts).current;
+  const effHero = runeEfficiency({ ...rune, subs: withGrind((t) => grindStoneMax(t, 4, rune.ancient)) }, true).current;
+  const effLegend = runeEfficiency({ ...rune, subs: withGrind((t) => grindStoneMax(t, 5, rune.ancient)) }, true).current;
 
   return {
     // 沒有可精煉的副屬時視為已滿（沒有東西可以補）

@@ -40,7 +40,7 @@ export default function OverviewPage() {
           v={fmt(account.artifacts.length)}
           sub={`已裝備 ${fmt(account.artifacts.filter((a) => a.occupied > 0).length)} 件`}
         />
-        <Tile icon={<Star size={16} />} k="平均符文效率" v={`${summary.avgEff.toFixed(1)}%`} sub="以同星級副屬上限計算" />
+        <Tile icon={<Star size={16} />} k="平均符文效率" v={`${summary.avgEff.toFixed(1)}%`} sub="SWOP 公式（主屬性＋副屬權重）" />
       </div>
 
       <div className="grid g2" style={{ marginTop: 16 }}>
@@ -173,7 +173,7 @@ export default function OverviewPage() {
         <div className="card-head">
           <div>
             <div className="card-title">最高效率符文 Top 100</div>
-            <div className="card-sub">只計 6★ 符文；效率含精煉，分子與分母都不計固定體力 / 攻擊 / 防禦</div>
+            <div className="card-sub">只計 6★ 符文；效率採 SWOP 公式（含精煉；預設固定體攻防權重 0.5、其他 1）</div>
           </div>
           <div className="row wrap" style={{ gap: 6 }}>
             {effTabs.map((t) => (

@@ -6,14 +6,14 @@ import type { Account, Artifact, BonusConfig, Monster, Rune, Stats, Unit } from 
 /** 總覽「高速符文」的速度門檻 */
 export const SPEED_THRESHOLDS = [30, 28, 27] as const;
 
-/** 總覽「最高效率符文」只看 6 星，且效率不計固定體力 / 攻擊 / 防禦 */
+/** 總覽「最高效率符文」只看 6 星（SWOP 公式，含目前效率權重） */
 export const TOP_EFF_LIMIT = 100;
 export const TOP_EFF_SET_IDS = { violent: 13, will: 15, swift: 3 } as const;
 export type TopEffKey = "all" | keyof typeof TOP_EFF_SET_IDS;
 
 export interface RuneEffEntry {
   rune: Rune;
-  /** 效率：含精煉，分子與分母都不計固定體力 / 攻擊 / 防禦 */
+  /** 效率：SWOP 公式（含精煉與目前效率權重） */
   eff: number;
   /** 符文速度：速度副屬性（含精煉）＋ 速度固有屬性 */
   spd: number;
@@ -120,10 +120,10 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     return { threshold, all, sets };
   });
 
-  // 6 星符文效率排行（不計固定體力 / 攻擊 / 防禦）
+  // 6 星符文效率排行（SWOP 公式＋目前效率權重）
   const effPool: RuneEffEntry[] = account.runes
     .filter((r) => r.grade === 6)
-    .map((r) => ({ rune: r, eff: runeEfficiency(r, true, { ignoreFlatAll: true }).current, spd: runeSpeed(r) }));
+    .map((r) => ({ rune: r, eff: runeEfficiency(r, true).current, spd: runeSpeed(r) }));
   const effSorted = [...effPool].sort((a, b) => b.eff - a.eff || b.rune.id - a.rune.id);
   const topEff = {
     all: effSorted.slice(0, TOP_EFF_LIMIT),

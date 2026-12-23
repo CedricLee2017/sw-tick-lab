@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Gem, Plus, Search, Trash2, X } from "lucide-react";
 import { unitLabel, useStore } from "../store";
 import { RUNE_SETS, SET_BY_ID, STAT_TYPES } from "../lib/constants";
-import { runeEfficiency, runeScore } from "../lib/stats";
+import { EFFICIENCY_WEIGHT_OPTIONS, SWOP_EFFICIENCY_WEIGHTS, normalizeEfficiencyWeights, runeScore } from "../lib/stats";
 import { describeRuneTag, matchesRuneTag, newRuneTag } from "../lib/runeTags";
 import { grindMax, grindStatSuffix } from "../lib/grind";
 import { averageRankPercent, summarizeRanks } from "../lib/rankings";
@@ -29,6 +29,8 @@ export default function RunesPage() {
   const excludedRunes = useStore((s) => s.settings.excludedRunes);
   const rankHeroGrind = useStore((s) => s.settings.rankHeroGrind);
   const setRankHeroGrind = useStore((s) => s.setRankHeroGrind);
+  const effWeights = useStore((s) => s.settings.effWeights);
+  const setEfficiencyWeights = useStore((s) => s.setEfficiencyWeights);
   const runeTags = useStore((s) => s.settings.runeTags);
   const setRuneTags = useStore((s) => s.setRuneTags);
   const toggleRuneFlag = useStore((s) => s.toggleRuneFlag);
@@ -38,7 +40,8 @@ export default function RunesPage() {
   const [setId, setSetId] = useState(0);
   const [slots, setSlots] = useState<number[]>([]);
   const [categories, setCategories] = useState<number[]>([]);
-  const [ignoreFlatAtkDef, setIgnoreFlatAtkDef] = useState(false);
+  const [weightOpen, setWeightOpen] = useState(false);
+  const [weightDraft, setWeightDraft] = useState(effWeights);
   const [grade, setGrade] = useState(0);
   const [mainStat, setMainStat] = useState(0);
   const [subStat, setSubStat] = useState(0);
@@ -93,19 +96,6 @@ export default function RunesPage() {
     }
     return m;
   }, [account]);
-
-  /** 開啟「無視固攻防」時的效率（分子、分母都不計固定攻擊 / 固定防禦） */
-  const flatIgnoredEff = useMemo(() => {
-    const m = new Map<number, number>();
-    if (!account || !ignoreFlatAtkDef) return m;
-    for (const r of account.runes) m.set(r.id, runeEfficiency(r, true, { ignoreFlatAtkDef: true }).current);
-    return m;
-  }, [account, ignoreFlatAtkDef]);
-
-  const effOf = useCallback(
-    (r: Rune) => (ignoreFlatAtkDef ? flatIgnoredEff.get(r.id) ?? 0 : r.eff),
-    [ignoreFlatAtkDef, flatIgnoredEff],
-  );
 
   /** 每顆符文符合的自行分類（只算啟用中的規則） */
   const tagsOfRune = useMemo(() => {
@@ -209,7 +199,7 @@ export default function RunesPage() {
         const summary = summarizeRanks(ranks?.runes.get(r.id)?.subs);
         if (summary.count < 2 || summary.best * 100 < rankMin) return false;
       }
-      if (minEff && effOf(r) < minEff) return false;
+      if (minEff && r.eff < minEff) return false;
       if (q) {
         const text = [
           SET_BY_ID[r.set]?.name ?? "",
@@ -224,7 +214,7 @@ export default function RunesPage() {
       return true;
     });
     arr = arr.sort((a, b) => {
-      if (sort === "eff") return effOf(b) - effOf(a);
+      if (sort === "eff") return b.eff - a.eff;
       if (sort === "score") return runeScore(b) - runeScore(a) || b.eff - a.eff;
       if (sort === "grade") return b.grade - a.grade || b.eff - a.eff;
       if (sort === "slot") return a.slot - b.slot || b.eff - a.eff;
@@ -245,7 +235,7 @@ export default function RunesPage() {
       return sb - sa || b.eff - a.eff;
     });
     return arr;
-  }, [account, q, setId, slots, categories, grade, mainStat, subStat, subMin, prefixStat, ancient, grindState, onlyFree, lockFilter, onlyExcluded, usage, rankMin, minEff, sort, tagFilter, tagsOfRune, owner, ownerCategory, effOf, lockedSet, excludedSet, ranks, usageIndex]);
+  }, [account, q, setId, slots, categories, grade, mainStat, subStat, subMin, prefixStat, ancient, grindState, onlyFree, lockFilter, onlyExcluded, usage, rankMin, minEff, sort, tagFilter, tagsOfRune, owner, ownerCategory, lockedSet, excludedSet, ranks, usageIndex]);
 
   const dirty =
     !!q || setId !== 0 || slots.length > 0 || categories.length > 0 || tagFilter.length > 0 || grade !== 0 || mainStat !== 0 ||
@@ -571,17 +561,19 @@ export default function RunesPage() {
             </button>
             <button
               type="button"
-              className={`chip ${ignoreFlatAtkDef ? "gold" : "muted"}`}
+              className="chip gold"
               style={{ cursor: "pointer" }}
-              aria-pressed={ignoreFlatAtkDef}
-              onClick={() => setIgnoreFlatAtkDef((v) => !v)}
-              title="計算效率時忽略固定攻擊 / 固定防禦（分子與分母都不計入），避免固定值把效率墊高。只影響此頁的效率顯示、效率排序與最低效率篩選。"
+              onClick={() => {
+                setWeightDraft(normalizeEfficiencyWeights(effWeights));
+                setWeightOpen(true);
+              }}
+              title="SWOP 效率公式的屬性權重（預設固定體力／攻擊／防禦 0.5，其他 1）；會即時套用到全站效率顯示、排序與篩選"
             >
-              {ignoreFlatAtkDef ? "✓ " : ""}無視固攻防
+              效率權重（SWOP）
             </button>
             <div className="row tiny" style={{ gap: 8, flex: 1, maxWidth: 320 }}>
               <span>最低效率 {minEff}%</span>
-              <input type="range" min={0} max={120} step={5} value={minEff} onChange={(e) => setMinEff(Number(e.target.value))} style={{ flex: 1 }} />
+              <input type="range" min={0} max={160} step={1} value={minEff} onChange={(e) => setMinEff(Number(e.target.value))} style={{ flex: 1 }} />
             </div>
           </div>
         </div>
@@ -632,11 +624,12 @@ export default function RunesPage() {
               <div className="kv"><span className="k">星級 / 等級</span><span className="v">{detail.grade}★ +{detail.level}</span></div>
               <div className="kv"><span className="k">遊戲分數</span><span className="v gold">◆ {runeScore(detail)}</span></div>
               <div className="kv">
-                <span className="k">效率{ignoreFlatAtkDef ? "（不計固攻防）" : ""}</span>
-                <span className="v gold">
-                  {effOf(detail).toFixed(1)}%
-                  {ignoreFlatAtkDef && <span className="dim tiny">（原 {detail.eff.toFixed(1)}%）</span>}
-                </span>
+                <span className="k">效率（SWOP 公式）</span>
+                <span className="v gold">{detail.eff.toFixed(1)}%</span>
+              </div>
+              <div className="kv">
+                <span className="k">效率上限（+12 前）</span>
+                <span className="v">{detail.effMax.toFixed(1)}%</span>
               </div>
               <div className="kv"><span className="k">主屬性</span><span className="v">{statText(detail.main.t, detail.main.v)}</span></div>
               {detail.prefix.t > 0 && <div className="kv"><span className="k">固有屬性</span><span className="v">{statText(detail.prefix.t, detail.prefix.v)}</span></div>}
@@ -682,6 +675,56 @@ export default function RunesPage() {
           onSave={saveTagRule}
           onClose={() => setEditingTag(null)}
         />
+      )}
+
+      {weightOpen && (
+        <Modal title="效率權重（EFFICIENCY WEIGHTS）" onClose={() => setWeightOpen(false)} width={560}>
+          <div className="tiny dim" style={{ lineHeight: 1.8, marginBottom: 12 }}>
+            跟隨 SWOP 公式：主屬性（依星級最大值 ÷ 6★ 最大值）＋ Σ(副屬性數值 × 權重 ÷ 6★ 同屬性最大值) ＋ 固有屬性 × 權重 ÷ 6★ 上限，加總後 ÷ 2.8 × 100%。
+            預設固定體力／攻擊／防禦 0.5、其他屬性 1；拉動滑桿會即時重算全站效率（顯示、排序、最低效率篩選），但不會改變符文面板數值。
+          </div>
+          <div className="eff-weights-grid">
+            {EFFICIENCY_WEIGHT_OPTIONS.map(({ t, label, en }) => {
+              const w = weightDraft[t] ?? SWOP_EFFICIENCY_WEIGHTS[t] ?? 1;
+              return (
+                <label key={t} className="eff-weight-row">
+                  <span>
+                    {label} <span className="dim">（{en}）</span>：<b className="mono gold">{w.toFixed(1)}</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={3}
+                    step={0.1}
+                    value={w}
+                    onChange={(e) => {
+                      const next = { ...weightDraft, [t]: Number(e.target.value) };
+                      setWeightDraft(next);
+                      setEfficiencyWeights(next);
+                    }}
+                    aria-label={`${label}效率權重`}
+                  />
+                </label>
+              );
+            })}
+          </div>
+          <div className="row between wrap" style={{ gap: 8, marginTop: 14 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                const next = { ...SWOP_EFFICIENCY_WEIGHTS };
+                setWeightDraft(next);
+                setEfficiencyWeights(next);
+              }}
+            >
+              重設 SWOP 預設
+            </button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => setWeightOpen(false)}>
+              完成
+            </button>
+          </div>
+        </Modal>
       )}
     </>
   );

@@ -34,6 +34,7 @@ const {
   baseStats, bonusFromBuildings, parseAccountJSON, MONSTERS, runeSpeed,
   emptyAccum, addRuneToAccum, runeValue, computeSkillDamage, skillsForMonster,
   runeScore, runeScoreRaw, scoreOfStat, runeEfficiency,
+  SWOP_EFFICIENCY_WEIGHTS, normalizeEfficiencyWeights, setActiveEfficiencyWeights, getActiveEfficiencyWeights,
   grindMax, grindStoneMax, grindGradeFor, grindCapsFromStock, matchingGrindstones,
   analyzeRune, planScore, planMaterials, planWithStock, maxScoreWithStock,
   analyzeEnchant, analyzeEnchantScore, maxGrindRune, sortEnchantScoreTargets,
@@ -390,6 +391,54 @@ check("遊戲符文分數：暴擊率與速度同為 30% 上限", () => {
   assert.ok(Math.abs(scoreOfStat(1, 100) - 1.8666667) < 1e-4, "固定體力 100 應約 1.867 分");
   assert.equal(runeScore(rune), 253, "總分應與遊戲顯示的 253 分一致");
   assert.equal(Math.round(runeScoreRaw(rune)), 253);
+});
+
+check("符文效率：SWOP 公式（主屬性 + 副屬×權重÷6★上限 + 固有，÷2.8）", () => {
+  const rune = {
+    id: 2, set: 3, slot: 2, grade: 6, level: 15,
+    main: { t: 8, v: 42 },
+    prefix: { t: 9, v: 6 },
+    subs: [
+      { t: 8, v: 15, g: 0, gem: 0 },
+      { t: 9, v: 10, g: 0, gem: 0 },
+      { t: 2, v: 20, g: 5, gem: 0 },
+      { t: 1, v: 375, g: 0, gem: 0 },
+    ],
+    occupied: 0, ancient: false, locked: false, eff: 0, effMax: 0,
+  };
+  // ratio = 1 (主屬 6★) + 15/30 + 10/30 + 25/40 + 375*0.5/1875 + 6/30 = 2.758333…
+  const e = runeEfficiency(rune, true);
+  const expected = ((1 + 15 / 30 + 10 / 30 + 25 / 40 + (375 * 0.5) / 1875 + 6 / 30) / 2.8) * 100;
+  assert.ok(Math.abs(e.current - expected) < 1e-6, `SWOP 效率應為 ${expected.toFixed(2)}，實際 ${e.current}`);
+  assert.equal(e.max, e.current, "+15 符文沒有未取得的強化次數");
+  // 不含精煉時 HP% 只算 20
+  const noGrind = runeEfficiency(rune, false).current;
+  assert.ok(Math.abs(noGrind - ((1 + 15 / 30 + 10 / 30 + 20 / 40 + (375 * 0.5) / 1875 + 6 / 30) / 2.8) * 100) < 1e-6);
+  // 自訂權重：固定體力 0 → 少掉 375*0.5/1875/2.8*100；固定體力 1 → 多一倍
+  const noFlat = runeEfficiency(rune, true, { ...SWOP_EFFICIENCY_WEIGHTS, 1: 0 }).current;
+  assert.ok(Math.abs(noFlat - (expected - ((375 * 0.5) / 1875 / 2.8) * 100)) < 1e-6);
+  const fullFlat = runeEfficiency(rune, true, { ...SWOP_EFFICIENCY_WEIGHTS, 1: 1 }).current;
+  assert.ok(Math.abs(fullFlat - (expected + ((375 * 0.5) / 1875 / 2.8) * 100)) < 1e-6);
+  // 未升到 +12 的效率上限（+9 → 還有 1 次強化 → +0.2/2.8*100）
+  const low = runeEfficiency({ ...rune, level: 9 }, true);
+  assert.ok(Math.abs(low.max - (low.current + (0.2 / 2.8) * 100)) < 1e-6);
+  // 主屬性比例只看星級（5★ 速度主屬 = 39/42），不看主屬實際數值
+  const five = runeEfficiency({ ...rune, grade: 5, level: 15, main: { t: 8, v: 1 }, subs: [], prefix: { t: 0, v: 0 } }, true).current;
+  assert.ok(Math.abs(five - ((39 / 42) / 2.8) * 100) < 1e-6);
+  // 權重正規化：補齊預設、限制 0~3
+  const w = normalizeEfficiencyWeights({ 1: 5, 8: "1.5" });
+  assert.equal(w[1], 3);
+  assert.equal(w[8], 1.5);
+  assert.equal(w[2], 1);
+  assert.equal(w[3], 0.5);
+  // 切換全站啟用權重後，未指定權重的呼叫會跟著變
+  const prev = getActiveEfficiencyWeights();
+  try {
+    setActiveEfficiencyWeights({ ...SWOP_EFFICIENCY_WEIGHTS, 1: 0 });
+    assert.ok(Math.abs(runeEfficiency(rune, true).current - noFlat) < 1e-6);
+  } finally {
+    setActiveEfficiencyWeights(prev);
+  }
 });
 
 check("精煉石素材：解析一般 / 無形 / 遠古磨石並合併數量", () => {

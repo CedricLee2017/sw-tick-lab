@@ -4,7 +4,7 @@ import { del, get, set } from "idb-keyval";
 import monstersJson from "./data/monsters.json";
 import { MONSTER_ZH_BY_ID } from "./lib/monsterNames";
 import { PARSE_VERSION, parseAccountJSON } from "./lib/parse";
-import { defaultBonus } from "./lib/stats";
+import { defaultBonus, normalizeEfficiencyWeights, runeEfficiency, setActiveEfficiencyWeights, SWOP_EFFICIENCY_WEIGHTS, type RuneEffWeights } from "./lib/stats";
 import { useAuth } from "./lib/auth";
 import { mergeLibrary, pullLibrary, pushLibrary } from "./lib/librarySync";
 import { DEFAULT_RUNE_TAGS } from "./lib/runeTags";
@@ -190,6 +190,8 @@ export interface Settings {
   excludedArtifacts: number[];
   /** 符文副屬排名假設每條可精煉副屬都達到英雄磨石上限 */
   rankHeroGrind: boolean;
+  /** 符文效率權重（SWOP 公式；預設固定三圍 0.5、其他 1） */
+  effWeights: RuneEffWeights;
   /** 自行分類（標籤）規則：符合條件的符文會掛上名稱，可用來篩選 */
   runeTags: RuneTagRule[];
 }
@@ -212,6 +214,7 @@ const DEFAULT_SETTINGS = (): Settings => ({
   includedRunes: [],
   excludedArtifacts: [],
   rankHeroGrind: false,
+  effWeights: { ...SWOP_EFFICIENCY_WEIGHTS },
   runeTags: DEFAULT_RUNE_TAGS,
 });
 
@@ -228,6 +231,19 @@ const saveKey = (id: string) => `swtick:save:${id}`;
 const OWNER_KEY = "swtick:owner";
 /** 每個會員上次成功同步儲存庫的時間（用來判斷雲端缺少的項目是「新資料」還是「已刪除」） */
 const lastSyncKey = (userId: number) => `swtick:library-sync:${userId}`;
+
+/** 用指定的效率權重重新計算帳號內每顆符文的 eff / effMax（其餘資料不變） */
+function withEfficiencyWeights(account: Account | null, weights: RuneEffWeights): Account | null {
+  if (!account) return null;
+  let changed = false;
+  const runes = account.runes.map((r) => {
+    const e = runeEfficiency(r, true, weights);
+    if (Math.abs(r.eff - e.current) < 1e-9 && Math.abs(r.effMax - e.max) < 1e-9) return r;
+    changed = true;
+    return { ...r, eff: e.current, effMax: e.max };
+  });
+  return changed ? { ...account, runes } : account;
+}
 
 /** 存檔清單的顯示資料，從解析後的帳號產生 */
 function savedMeta(id: string, account: Account): SavedAccount {
@@ -325,6 +341,8 @@ interface Store {
   setFocus: (focus: FocusEntry[]) => void;
   /** 符文副屬排名是否假設英雄精煉滿 */
   setRankHeroGrind: (v: boolean) => void;
+  /** 設定符文效率權重（SWOP 公式），並重新計算目前帳號所有符文的效率 */
+  setEfficiencyWeights: (weights: Partial<Record<number | string, number>>) => void;
   /** 覆寫自行分類（標籤）規則清單 */
   setRuneTags: (tags: RuneTagRule[]) => void;
   /** 切換單顆符文的鎖定 / 排除 / 固定 */
@@ -457,6 +475,10 @@ export const useStore = create<Store>((setState, getState) => ({
         : DEFAULT_SETTINGS();
       // 候選符文上限已改為 15 顆，舊設定若存了 18 要在載入時收斂
       saved.pool = Math.min(15, Math.max(6, Math.round(saved.pool ?? 15)));
+      // 符文效率改用 SWOP 公式：舊設定沒有 effWeights 時補 SWOP 預設，並用目前權重重算全部符文
+      saved.effWeights = normalizeEfficiencyWeights((settings as Partial<Settings> | null)?.effWeights);
+      setActiveEfficiencyWeights(saved.effWeights);
+      if (acc) acc = withEfficiencyWeights(acc, saved.effWeights);
       // v2 起建築預設全滿等（含暴擊傷害圖騰、屬性攻擊塔）。舊設定沒有
       // elementAtk 欄位，代表建築仍是 0%，直接升級為滿等（保留隊長技 / Buff）。
       if (settings && (settings.bonus as Partial<BonusConfig> | undefined)?.elementAtk === undefined) {
@@ -530,6 +552,11 @@ export const useStore = create<Store>((setState, getState) => ({
       account = { ...account, units: [...account.units, ...carried] };
     }
 
+    // 用目前的效率權重（SWOP 公式）重算所有符文效率
+    const effWeights = normalizeEfficiencyWeights(state.settings.effWeights);
+    setActiveEfficiencyWeights(effWeights);
+    account = withEfficiencyWeights(account, effWeights) ?? account;
+
     // 舊版儲存庫（或舊的召喚師名稱 key）重新歸到這份存檔的遊戲 ID
     const oldKeys: string[] = [];
     if (previous) {
@@ -582,7 +609,7 @@ export const useStore = create<Store>((setState, getState) => ({
     const meta = state.saves.find((s) => s.id === id);
     if (!meta) return false;
     if (state.currentSaveId === id && state.account) return true;
-    const account = await get<Account>(saveKey(id));
+    let account = await get<Account>(saveKey(id));
     if (!account) {
       getState().notify("找不到這份存檔，請重新上傳 JSON", "err");
       return false;
@@ -591,6 +618,9 @@ export const useStore = create<Store>((setState, getState) => ({
       getState().notify("這份存檔是舊版解析規則，請重新上傳同名 JSON 更新", "err");
       return false;
     }
+    const switchWeights = normalizeEfficiencyWeights(state.settings.effWeights);
+    setActiveEfficiencyWeights(switchWeights);
+    account = withEfficiencyWeights(account, switchWeights) ?? account;
     // 離開前先把目前這份存檔的數量更新到清單（新增自訂魔靈後會變動），
     // 同時把新載入存檔的遊戲 ID 補進清單。
     const current = state.saves.map((s) => {
@@ -697,6 +727,21 @@ export const useStore = create<Store>((setState, getState) => ({
   setRankHeroGrind: (v) => {
     const settings = { ...getState().settings, rankHeroGrind: v };
     setState({ settings });
+    void set(SETTINGS_KEY, settings);
+  },
+
+  setEfficiencyWeights: (weights) => {
+    const state = getState();
+    const next = normalizeEfficiencyWeights(weights);
+    setActiveEfficiencyWeights(next);
+    const nextAccount = withEfficiencyWeights(state.account, next);
+    const settings = { ...state.settings, effWeights: next };
+    setState({
+      settings,
+      ...(nextAccount && nextAccount !== state.account
+        ? { account: nextAccount, runeMap: new Map(nextAccount.runes.map((r) => [r.id, r])) }
+        : {}),
+    });
     void set(SETTINGS_KEY, settings);
   },
 

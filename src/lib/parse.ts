@@ -258,7 +258,9 @@ export function parseRune(r: any, owner = 0, grindFirst = false): Rune | null {
     eff: 0,
     effMax: 100,
   };
-  rune.eff = runeEfficiency(rune, true).current;
+  const eff = runeEfficiency(rune, true);
+  rune.eff = eff.current;
+  rune.effMax = eff.max;
   return rune;
 }
 
