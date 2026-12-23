@@ -2924,3 +2924,24 @@ p { margin: 0; }
 @media (max-width: 560px) {
   .eff-weights-grid { grid-template-columns: 1fr; }
 }
+
+/* ── 後台：會員功能開放 ───────────────────────────── */
+.feature-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.feature-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.feature-toggle:hover { border-color: rgba(242, 198, 92, .35); }
+.feature-toggle.on { border-color: rgba(242, 198, 92, .5); background: rgba(242, 198, 92, .08); }
+.feature-toggle input { margin-top: 2px; accent-color: var(--gold, #f2c65c); }

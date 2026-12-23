@@ -1,5 +1,6 @@
 import type { Env } from "../../server/env";
 import { json } from "../../server/http";
+import { loadMemberFeatures } from "../../server/features";
 
 /** 前端啟動時讀取的公開設定（不含任何密鑰） */
 export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
@@ -11,9 +12,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   } catch {
     /* 資料庫還沒準備好時維持可用 */
   }
+  const memberFeatures = await loadMemberFeatures(env.DB);
 
   return json({
     forceLogin,
     uploads: Boolean(env.SAVES),
+    memberFeatures,
   });
 };

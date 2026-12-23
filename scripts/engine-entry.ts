@@ -81,5 +81,6 @@ export * from "../src/lib/siege";
 export * from "../src/lib/siegeBattleCore";
 export * from "../src/lib/siegeMatches";
 export * from "../src/lib/bestiary";
+export * from "../src/lib/features";
 export { parseAccountJSON, exportAccount } from "../src/lib/parse";
 export { default as MONSTERS } from "../src/data/monsters.json";

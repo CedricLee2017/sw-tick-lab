@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, ApiError, type ApiConfig, type ApiUser } from "./api";
+import { DEFAULT_MEMBER_FEATURES } from "./features";
 import { deriveVerifier } from "./password";
 
 interface AuthState {
@@ -9,12 +10,18 @@ interface AuthState {
   config: ApiConfig | null;
   error: string | null;
   init: () => Promise<void>;
+  /** 後台更新設定後立即套用到前端（例如會員功能開放清單） */
+  setConfig: (config: ApiConfig) => void;
   signIn: (email: string, password: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
-const OFFLINE_CONFIG: ApiConfig = { forceLogin: false, uploads: false };
+const OFFLINE_CONFIG: ApiConfig = {
+  forceLogin: false,
+  uploads: false,
+  memberFeatures: [...DEFAULT_MEMBER_FEATURES],
+};
 
 export const useAuth = create<AuthState>((set) => ({
   ready: false,
@@ -46,6 +53,10 @@ export const useAuth = create<AuthState>((set) => ({
     const verifier = await deriveVerifier(email, password);
     const { user } = await api.login(email, verifier);
     set({ user, error: null });
+  },
+
+  setConfig: (config) => {
+    set({ config });
   },
 
   register: async (email, name, password) => {

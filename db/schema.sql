@@ -63,3 +63,8 @@ CREATE TABLE IF NOT EXISTS settings (
 
 INSERT INTO settings (k, v) VALUES ('force_login', '0')
 ON CONFLICT(k) DO NOTHING;
+
+-- 會員功能開放清單（後台「功能開放」可修改；未設定時程式使用同一份預設值）
+INSERT INTO settings (k, v)
+VALUES ('member_features', '["overview","bestiary","speedtick","follow-speed","optimizer","team-opt","builds","decks","summonlog"]')
+ON CONFLICT(k) DO NOTHING;

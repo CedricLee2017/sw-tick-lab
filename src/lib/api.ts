@@ -6,8 +6,6 @@ export interface ApiUser {
   name: string | null;
   picture: string | null;
   role: string;
-  /** 功能方案：basic = 基本分析；full = 完整功能 */
-  tier: "basic" | "full";
   isAdmin: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -17,6 +15,8 @@ export interface ApiConfig {
   forceLogin: boolean;
   /** 存檔備份（R2）是否可用 */
   uploads: boolean;
+  /** 目前開放給一般會員的頁面（後台「功能開放」設定） */
+  memberFeatures: string[];
 }
 
 export interface ApiSiegeToken {

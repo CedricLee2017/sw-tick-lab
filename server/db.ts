@@ -4,8 +4,8 @@ export interface UserRow {
   name: string | null;
   picture: string | null;
   role: string;
-  /** 功能方案：basic = 基本分析；full = 完整功能 */
-  tier: string;
+  /** 舊版方案欄位（保留在資料表，角色與頁面開放權限已改由 role + settings.member_features 決定） */
+  tier?: string;
   status: string;
   password_hash: string | null;
   password_salt: string | null;
@@ -22,7 +22,6 @@ export interface PublicUser {
   name: string | null;
   picture: string | null;
   role: string;
-  tier: "basic" | "full";
   isAdmin: boolean;
   createdAt: number;
   lastLoginAt: number | null;
@@ -38,15 +37,12 @@ export function isAdminEmail(adminEmails: string | undefined, email: string): bo
 }
 
 export function toPublicUser(row: UserRow): PublicUser {
-  // 管理員一律擁有完整功能；舊資料沒有 tier 時視為基本方案。
-  const tier: "basic" | "full" = row.role === "admin" || row.tier === "full" ? "full" : "basic";
   return {
     id: row.id,
     email: row.email,
     name: row.name,
     picture: row.picture,
     role: row.role,
-    tier,
     isAdmin: row.role === "admin",
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,

@@ -63,6 +63,7 @@ const {
   formatSiegeDuration, importSiegeJSON, exportSiegeJSON, SIEGE_MAP_VERSION,
   setTowerSwords, otherSiegeGuild, siegeSwordOwner,
   EMPTY_SKILL_FILTER, matchesSkill, buildBestiary, effectGroups,
+  canUseFeature, normalizeMemberFeatures, DEFAULT_MEMBER_FEATURES, MEMBER_FEATURE_CATALOG,
   EMPTY_LEADER_FILTER, matchesLeader, isLeaderFilterActive,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
@@ -3252,6 +3253,35 @@ check("圖鑑：隊長技資料（Lushen / 競技場速度隊長）", () => {
     matchesLeader(m.lead, { ...EMPTY_LEADER_FILTER, attr: "Attack Speed", area: "Arena" }),
   );
   assert.ok(speedArena.length > 10, `競技場速度隊長應超過 10 隻，實際 ${speedArena.length}`);
+});
+
+check("會員功能開放：預設 9 個頁面、後台只給管理員、匯入與設定永遠開放", () => {
+  const defaults = [...DEFAULT_MEMBER_FEATURES];
+  assert.deepEqual(defaults.sort(), [
+    "bestiary", "builds", "decks", "follow-speed", "optimizer", "overview", "speedtick", "summonlog", "team-opt",
+  ].sort());
+  const keys = MEMBER_FEATURE_CATALOG.map((f) => f.key);
+  for (const key of defaults) assert.ok(keys.includes(key), `${key} 應在後台可開關清單`);
+  assert.ok(!keys.includes("admin") && !keys.includes("import") && !keys.includes("settings"));
+  // 會員：預設開放清單
+  for (const key of defaults) assert.equal(canUseFeature(key, false, defaults), true, `${key} 預設應開放`);
+  assert.equal(canUseFeature("runes", false, defaults), false);
+  assert.equal(canUseFeature("rta", false, defaults), false);
+  assert.equal(canUseFeature("admin", false, defaults), false);
+  // 後台加開 / 關閉
+  assert.equal(canUseFeature("runes", false, [...defaults, "runes"]), true);
+  assert.equal(canUseFeature("overview", false, []), false);
+  assert.equal(canUseFeature("admin", false, [...keys, "admin"]), false);
+  // 核心頁面永遠開放；管理員全開、後台只給管理員
+  assert.equal(canUseFeature("import", false, []), true);
+  assert.equal(canUseFeature("settings", false, []), true);
+  assert.equal(canUseFeature("runes", true, []), true);
+  assert.equal(canUseFeature("admin", true, []), true);
+  // 清單正規化：只留可開關頁面、去重；非陣列回預設
+  assert.deepEqual(normalizeMemberFeatures(["overview", "bogus", "overview", 3, "runes"]), ["overview", "runes"]);
+  assert.deepEqual(normalizeMemberFeatures([]), []);
+  assert.deepEqual([...normalizeMemberFeatures("bad")].sort(), defaults);
+  assert.deepEqual([...normalizeMemberFeatures(undefined)].sort(), defaults);
 });
 
 check("一鍵配隊目標：攻擊 / 防禦 / 體力", () => {

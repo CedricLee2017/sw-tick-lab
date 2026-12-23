@@ -183,7 +183,7 @@ npm run dev        # http://localhost:5173
 npm run typecheck  # TypeScript 檢查
 npm run build      # 產出 dist/
 npm run preview    # 預覽 production build
-npm test           # Tick、配符、符文限制、技能傷害、神器、追傷、預設隊／防守隊、Speed Tick、接速、RTA、一鍵配隊、據點戰、精煉／精魔素材、圖鑑技能／隊長技測試（222 項）
+npm test           # Tick、配符、符文限制、技能傷害、神器、追傷、預設隊／防守隊、Speed Tick、接速、RTA、一鍵配隊、據點戰、精煉／精魔素材、圖鑑技能／隊長技與會員功能開放測試（223 項）
 ```
 
 其他指令：
@@ -257,7 +257,7 @@ npx wrangler pages deploy dist --project-name sw-tick-lab
 ```bash
 npx wrangler d1 execute sw-tick-lab-db --remote --command "UPDATE settings SET v='1' WHERE k='force_login'"
 ```
-- **已上線的 API**：`GET /api/config`、`GET /api/auth/me`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/password`、`POST /api/auth/logout`、`GET /api/uploads`（自己的上傳紀錄）、`POST /api/uploads`、`GET /api/uploads/latest`（最新存檔原文）、`GET /api/uploads/:id`（自己的指定存檔原文／下載）、`DELETE /api/uploads/:id`（刪除自己的雲端存檔）、`GET|PUT /api/library`（儲存庫同步），以及 `/api/admin/*`。
+- **已上線的 API**：`GET /api/config`（含 `memberFeatures` 會員開放頁面清單）、`GET /api/auth/me`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/password`、`POST /api/auth/logout`、`GET /api/uploads`（自己的上傳紀錄）、`POST /api/uploads`、`GET /api/uploads/latest`（最新存檔原文）、`GET /api/uploads/:id`（自己的指定存檔原文／下載）、`DELETE /api/uploads/:id`（刪除自己的雲端存檔）、`GET|PUT /api/library`（儲存庫同步），以及 `/api/admin/*`（含 `GET|PUT /api/admin/features` 會員功能開放設定）。
 - **重設密碼**：管理員可在本機執行 `npm run set-password -- email`（互動輸入），或加上 `--generate` 產生臨時密碼；寫入的是同一套 PBKDF2 verifier 格式，網站可直接登入。
 - **存檔自動備份（Cloudflare R2）**：登入後在「匯入」頁上傳 JSON，瀏覽器解析完會背景呼叫 `POST /api/uploads`；Worker 把原始 JSON 串流寫進 R2（`saves/u{會員}/…`），再於 D1 記一筆（玩家遊戲 ID、公會名稱、檔名、大小、魔靈數、符文數）。R2 的 object key 與後台下載檔名都會帶上玩家名稱，方便辨識。
   - 上傳時會帶 `x-sw-wizard-id`（存檔內的 `wizard_info.wizard_id`）。同一個會員再次上傳同一個遊戲 ID 時，Worker 會刪除舊的 R2 檔案並把舊紀錄標記為已刪除，只保留最新一份；舊版沒有 `wizard_id` 的紀錄會退回用召喚師名稱比對。
@@ -267,8 +267,11 @@ npx wrangler d1 execute sw-tick-lab-db --remote --command "UPDATE settings SET v
 - **雲端存檔還原**：登入後如果本機還沒有任何存檔，App 會自動呼叫 `GET /api/uploads/latest` 把最新一筆存檔載回來（含換手機／換電腦）。本機已有存檔時不會自動覆蓋，避免蓋掉剛上符的配置；需要時可在「匯入」頁的「雲端存檔」卡片看到自己的備份（每次載入 10 筆，可再載入更舊的），按「載入」還原任一筆、按右側下載圖示取回原始 JSON，或按「刪除」永久移除該筆雲端備份（同時刪除 R2 檔案並標記 D1 紀錄，不影響本機已載入的存檔）。清單只會顯示目前登入會員自己的紀錄（`GET`／`DELETE /api/uploads/:id` 都會驗證 `user_id`）。`importText` 只在本機解析，不會因此重複上傳。
 - **儲存庫同步**：登入後把「配裝儲存庫」與「預設隊儲存庫」同步到 R2 的 `library/u{會員}.json`（沿用 `SAVES` bucket，不需要新的 D1 資料表）。登入時先以 `id` 取聯集合併本機與雲端資料（本機優先，上限各 60 筆），本機有雲端沒有的項目就回寫；之後每次儲存／刪除配裝或預設隊都會延遲 1.2 秒自動上傳。
 - **換帳號保護**：IndexedDB 會記住本機資料屬於哪個會員（`swtick:owner`）。同一個瀏覽器換帳號登入時，會先清掉前一個會員的存檔與儲存庫，再從新帳號的雲端還原，避免把別人的資料同步進新帳號。
-- **後台 `/admin`**（出現在側邊欄的「後台」）：會員列表、搜尋、停用／啟用、設為管理員、切換「基本／完整」方案；上傳紀錄會顯示玩家遊戲 ID（`wizard_info` 的暱稱，沒有暱稱時用 `wizard_id`）、**公會名稱**（`guild.guild_info.name`，沒有公會時退回 `dimension_arena_user_info.guild_name`）、原始檔名、下載原始 JSON、刪除（同步刪 R2）、容量統計。改版前上傳的舊紀錄沒有公會名稱，可按上傳紀錄右上角的「補抓公會名稱」分批讀取 R2 原始 JSON 補齊（每次最多 10 筆）。
-- **功能方案**：`users.tier` 分為 `basic`（基本分析：匯入、總覽、符文、神器、魔靈圖鑑、設定）與 `full`（完整功能）。新註冊會員預設 `basic`，未開放的功能會直接從選單隱藏；管理員在後台按皇冠圖示即可升級或降回基本。管理員帳號一律視為 `full`。既有會員升級時會由 `db/migrate-007-user-tier.sql` 保留為 `full`，避免突然被鎖。
+- **後台 `/admin`**（只有管理員會看到側邊欄的「後台」）：有三個分頁：
+  - **會員**：會員列表、搜尋、停用／啟用、設為管理員／取消管理員（角色只有「會員」與「管理員」兩種）。
+  - **上傳紀錄**：顯示玩家遊戲 ID（`wizard_info` 的暱稱，沒有暱稱時用 `wizard_id`）、**公會名稱**（`guild.guild_info.name`，沒有公會時退回 `dimension_arena_user_info.guild_name`）、原始檔名、下載原始 JSON、刪除（同步刪 R2）、容量統計。改版前上傳的舊紀錄沒有公會名稱，可按上傳紀錄右上角的「補抓公會名稱」分批讀取 R2 原始 JSON 補齊（每次最多 10 筆）。
+  - **功能開放**：勾選一般會員（非管理員）可以使用的頁面，儲存後寫入 D1 `settings` 表的 `member_features`（JSON 陣列），並即時更新前端選單；管理員一律可使用全部頁面，「匯入」與「設定」是永遠開放的核心頁面，不在此清單。
+- **角色與頁面開放**：角色只有「會員（user）」與「管理員（admin）」。只有管理員能進入「後台」與 `/api/admin/*`；會員能看到的頁面由後台「功能開放」決定，未開放的頁面會從選單隱藏，直接輸入網址也會導回匯入頁。**預設開放**：總覽、魔靈圖鑑、Speed Tick、接速計算、配符、一鍵配隊、儲存庫、預設隊、魔靈召喚記錄（其餘頁面預設關閉，可在後台開關）。舊的 `users.tier` 欄位保留在資料表但不再生效。
 - **資料隔離**：每位會員的存檔各自存在 R2 的 `saves/u{會員ID}/…`，D1 查詢、下載、刪除都帶 `user_id` 條件；會員只能看到自己的雲端存檔與儲存庫。只有 `role = admin` 的帳號能透過 `/api/admin/uploads` 與 `/api/admin/uploads/:id/download` 列出、下載或刪除其他人的原始 JSON。
 - **環境變數**：`SESSION_SECRET`（Pages secret）、`ADMIN_EMAILS`（`wrangler.toml`）。
 - 本機測試後端：
@@ -278,7 +281,7 @@ npx wrangler d1 execute sw-tick-lab-db --local --file=db/schema.sql
 npm run dev:api   # http://localhost:8788（已建置的版本；R2 會用本機模擬）
 ```
 
-> 既有環境要加上功能方案欄位：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-007-user-tier.sql`（會把既有會員保留為完整方案，新註冊會員才是基本方案）。
+> 既有環境可執行 `npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-009-member-features.sql` 先寫入預設的會員功能開放清單（未執行也會由程式使用同一份預設值，後台第一次儲存時會自動建立）。
 
 > 本機同時要 HMR 時：開一個終端機跑 `npm run dev:api`，另一個跑 `npm run dev`（Vite 會把 `/api` 代理到 8788）。
 

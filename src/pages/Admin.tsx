@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, Loader2, RefreshCw, Search, ShieldCheck, Trash2, UserCheck, UserX, Crown } from "lucide-react";
+import { Download, Loader2, RefreshCw, RotateCcw, Save, Search, ShieldCheck, Trash2, UserCheck, UserX } from "lucide-react";
 import { fmt } from "../components/ui";
 import { useStore } from "../store";
 import { useAuth } from "../lib/auth";
+import { DEFAULT_MEMBER_FEATURES, MEMBER_FEATURE_CATALOG, normalizeMemberFeatures } from "../lib/features";
 
 interface AdminUser {
   id: number;
   email: string;
   name: string | null;
   role: string;
-  tier: string;
   status: string;
   created_at: number;
   last_login_at: number | null;
@@ -62,7 +62,8 @@ async function adminFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 export default function AdminPage() {
   const notify = useStore((s) => s.notify);
   const user = useAuth((s) => s.user);
-  const [tab, setTab] = useState<"users" | "uploads">("users");
+  const setConfig = useAuth((s) => s.setConfig);
+  const [tab, setTab] = useState<"users" | "uploads" | "features">("users");
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [uploads, setUploads] = useState<AdminUpload[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
@@ -70,6 +71,10 @@ export default function AdminPage() {
   const [totalBytes, setTotalBytes] = useState(0);
   const [missingGuild, setMissingGuild] = useState(0);
   const [backfilling, setBackfilling] = useState(false);
+  const [featureSaved, setFeatureSaved] = useState<string[]>([...DEFAULT_MEMBER_FEATURES]);
+  const [featureDraft, setFeatureDraft] = useState<string[]>([...DEFAULT_MEMBER_FEATURES]);
+  const [featureDefaults, setFeatureDefaults] = useState<string[]>([...DEFAULT_MEMBER_FEATURES]);
+  const [savingFeatures, setSavingFeatures] = useState(false);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,18 +97,30 @@ export default function AdminPage() {
     setMissingGuild(data.missingGuild ?? 0);
   }, []);
 
+  const loadFeatures = useCallback(async () => {
+    const data = await adminFetch<{ features: string[]; defaults: string[]; available: string[] }>(
+      "/api/admin/features",
+    );
+    const features = normalizeMemberFeatures(data.features);
+    const defaults = normalizeMemberFeatures(data.defaults);
+    setFeatureSaved(features);
+    setFeatureDraft(features);
+    setFeatureDefaults(defaults);
+  }, []);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       if (tab === "users") await loadUsers(q);
-      else await loadUploads();
+      else if (tab === "uploads") await loadUploads();
+      else await loadFeatures();
     } catch (err) {
       setError(err instanceof Error ? err.message : "讀取失敗");
     } finally {
       setLoading(false);
     }
-  }, [tab, q, loadUsers, loadUploads]);
+  }, [tab, q, loadUsers, loadUploads, loadFeatures]);
 
   useEffect(() => {
     if (!user?.isAdmin) return;
@@ -119,7 +136,7 @@ export default function AdminPage() {
     );
   }
 
-  const patchUser = async (id: number, body: { status?: string; role?: string; tier?: string }) => {
+  const patchUser = async (id: number, body: { status?: string; role?: string }) => {
     try {
       await adminFetch(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(body) });
       notify("已更新會員");
@@ -128,6 +145,29 @@ export default function AdminPage() {
       notify(err instanceof Error ? err.message : "更新失敗", "err");
     }
   };
+
+  const saveFeatures = async () => {
+    setSavingFeatures(true);
+    try {
+      const res = await adminFetch<{ ok: true; features: string[] }>("/api/admin/features", {
+        method: "PUT",
+        body: JSON.stringify({ features: featureDraft }),
+      });
+      const saved = normalizeMemberFeatures(res.features);
+      setFeatureSaved(saved);
+      setFeatureDraft(saved);
+      const cur = useAuth.getState().config;
+      if (cur) setConfig({ ...cur, memberFeatures: saved });
+      notify("已更新會員功能開放設定");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "儲存失敗", "err");
+    } finally {
+      setSavingFeatures(false);
+    }
+  };
+
+  const featureDirty =
+    [...featureDraft].sort().join(",") !== [...featureSaved].sort().join(",");
 
   const removeUpload = async (item: AdminUpload) => {
     const label = displayWizard(item.wizard) || item.file_name;
@@ -172,7 +212,7 @@ export default function AdminPage() {
           <div className="card-title row" style={{ gap: 7 }}>
             <ShieldCheck size={15} className="gold" /> 管理後台
           </div>
-          <div className="card-sub">會員、上傳紀錄與容量；只有 admin 角色能看到這個頁面。</div>
+          <div className="card-sub">會員角色（會員／管理員）、上傳紀錄、容量與會員功能開放設定；只有管理員能看到這個頁面。</div>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => void refresh()} disabled={loading}>
           {loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} 重新整理
@@ -203,6 +243,9 @@ export default function AdminPage() {
             </button>
             <button type="button" className={`tab ${tab === "uploads" ? "active" : ""}`} onClick={() => setTab("uploads")}>
               上傳紀錄
+            </button>
+            <button type="button" className={`tab ${tab === "features" ? "active" : ""}`} onClick={() => setTab("features")}>
+              功能開放
             </button>
           </div>
           {tab === "users" && (
@@ -237,7 +280,74 @@ export default function AdminPage() {
           <div className="card-pad tiny" style={{ color: "var(--red)" }}>{error}</div>
         )}
 
-        {tab === "users" ? (
+        {tab === "features" ? (
+          <div className="card-pad">
+            <div className="row between wrap" style={{ gap: 10 }}>
+              <div className="tiny dim" style={{ lineHeight: 1.8, maxWidth: 760 }}>
+                勾選一般會員（非管理員）可以使用的頁面；管理員一律可以使用全部頁面，也只有管理員能看到「後台」。
+                「匯入」與「設定」是核心頁面，永遠開放，不在此清單內。儲存後會員重新整理頁面就會套用新的開放清單。
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setFeatureDraft(MEMBER_FEATURE_CATALOG.map((f) => f.key))}
+                >
+                  全選
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setFeatureDraft([])}>
+                  全部取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setFeatureDraft([...featureDefaults])}
+                >
+                  <RotateCcw size={12} /> 重設預設
+                </button>
+              </div>
+            </div>
+
+            <div className="feature-toggle-grid">
+              {MEMBER_FEATURE_CATALOG.map((f) => {
+                const on = featureDraft.includes(f.key);
+                return (
+                  <label key={f.key} className={`feature-toggle ${on ? "on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() =>
+                        setFeatureDraft((prev) =>
+                          prev.includes(f.key) ? prev.filter((k) => k !== f.key) : [...prev, f.key],
+                        )
+                      }
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{f.label}</div>
+                      <div className="tiny dim">{f.desc}</div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="row between wrap" style={{ gap: 8, marginTop: 14 }}>
+              <span className="tiny dim">
+                {featureDirty
+                  ? "有尚未儲存的變更"
+                  : `目前已開放 ${featureSaved.length} / ${MEMBER_FEATURE_CATALOG.length} 個會員頁面`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={savingFeatures || !featureDirty}
+                onClick={() => void saveFeatures()}
+              >
+                {savingFeatures ? <Loader2 size={13} className="spin" /> : <Save size={13} />} 儲存功能開放設定
+              </button>
+            </div>
+          </div>
+        ) : tab === "users" ? (
           <div className="scroll-y" style={{ maxHeight: 620 }}>
             <table className="table">
               <thead>
@@ -245,7 +355,6 @@ export default function AdminPage() {
                   <th>Email</th>
                   <th>名稱</th>
                   <th>角色</th>
-                  <th>方案</th>
                   <th>狀態</th>
                   <th className="num">存檔</th>
                   <th>註冊</th>
@@ -262,9 +371,6 @@ export default function AdminPage() {
                       <span className={`chip ${u.role === "admin" ? "gold" : "muted"}`}>{u.role === "admin" ? "管理員" : "會員"}</span>
                     </td>
                     <td>
-                      <span className={`chip ${u.tier === "full" ? "green" : "muted"}`}>{u.tier === "full" ? "完整" : "基本"}</span>
-                    </td>
-                    <td>
                       <span className={`chip ${u.status === "active" ? "green" : "red"}`}>{u.status === "active" ? "正常" : "已停用"}</span>
                     </td>
                     <td className="num mono">{u.uploads}</td>
@@ -272,16 +378,6 @@ export default function AdminPage() {
                     <td className="tiny dim">{when(u.last_login_at)}</td>
                     <td className="num">
                       <div className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
-                        {u.role !== "admin" && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost btn-icon"
-                            title={u.tier === "full" ? "降為基本方案" : "升級為完整方案"}
-                            onClick={() => void patchUser(u.id, { tier: u.tier === "full" ? "basic" : "full" })}
-                          >
-                            <Crown size={13} />
-                          </button>
-                        )}
                         <button
                           type="button"
                           className="btn btn-sm btn-ghost btn-icon"
@@ -303,7 +399,7 @@ export default function AdminPage() {
                   </tr>
                 ))}
                 {users.length === 0 && !loading && (
-                  <tr><td colSpan={9} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>沒有資料</td></tr>
+                  <tr><td colSpan={8} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>沒有資料</td></tr>
                 )}
               </tbody>
             </table>

@@ -247,19 +247,20 @@ export default function App() {
     setRoute(k);
   };
 
-  /** 依會員方案決定能不能看到某個頁面；管理員永遠全開 */
-  const canUse = (key: RouteKey) => canUseFeature(user?.tier, key, user?.isAdmin);
+  /** 依角色與後台「會員功能開放」設定決定能不能看到某個頁面；管理員永遠全開 */
+  const memberFeatures = config?.memberFeatures;
+  const canUse = (key: RouteKey) => canUseFeature(key, user?.isAdmin, memberFeatures);
 
   const meta = ROUTES.find((r) => r.key === route) ?? ROUTES[0];
 
-  // 直接輸入網址或舊書籤連到未開放頁面時，導回匯入頁。
+  // 角色或功能開放設定改變時，如果目前頁面已不允許就導回匯入頁。
   useEffect(() => {
     if (!authReady) return;
-    if (!canUseFeature(user?.tier, route, user?.isAdmin)) {
+    if (!canUseFeature(route, user?.isAdmin, memberFeatures)) {
       window.location.hash = "#/import";
       setRoute("import");
     }
-  }, [authReady, user?.tier, user?.isAdmin, route]);
+  }, [authReady, user?.isAdmin, memberFeatures, route]);
 
   // 符文 / 神器的副屬排名：整份存檔只算一次，卡片直接由 Context 取值
   const ranks = useMemo(
