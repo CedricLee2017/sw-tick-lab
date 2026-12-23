@@ -1,7 +1,7 @@
 /** SWEX / SWOP JSON 解析（寬容格式） */
 import { runeEfficiency } from "./stats";
 import { RUNE_SETS, SET_BY_ID, STAT_TYPES } from "./constants";
-import type { Account, Artifact, ArtifactSub, Deck, DeckEquip, EnchantGem, Grindstone, Rune, RtaData, RtaLoadout, SummonRecord, Unit, WorldBossData } from "./types";
+import type { Account, AccountGuildMember, Artifact, ArtifactSub, Deck, DeckEquip, EnchantGem, Grindstone, Rune, RtaData, RtaLoadout, SummonRecord, Unit, WorldBossData } from "./types";
 
 const num = (v: unknown, d = 0): number => {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -588,6 +588,31 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
   const guild = String(
     body.guild?.guild_info?.name || body.guild_info?.name || body.dimension_arena_user_info?.guild_name || body.guild_name || "",
   ).trim();
+  // 公會目前成員名單（guild.guild_members）也會跟著帳號存檔更新，供公會頁自動同步名單
+  const guildMemberMap = new Map<number, AccountGuildMember>();
+  const guildInfo = body.guild?.guild_info ?? body.guild_info ?? {};
+  const guildIdHint = num(guildInfo?.guild_id) || 0;
+  for (const raw of list(body.guild?.guild_members ?? body.guild_members ?? body.member_info_list)) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, any>;
+    const id = num(row.wizard_id ?? row.wizardId);
+    if (!id) continue;
+    const rawGrade = row.grade ?? row.guild_grade ?? row.member_grade;
+    guildMemberMap.set(id, {
+      wizardId: id,
+      name: String(row.wizard_name ?? row.wizardName ?? row.name ?? "").trim(),
+      guildId: num(row.guild_id ?? row.guildId) || guildIdHint,
+      level: num(row.wizard_level ?? row.level),
+      grade: rawGrade == null ? 0 : num(rawGrade),
+      ...(num(row.last_login_timestamp ?? row.last_login ?? row.last_login_time)
+        ? { lastLogin: num(row.last_login_timestamp ?? row.last_login ?? row.last_login_time) }
+        : {}),
+      ...(num(row.join_timestamp ?? row.join_time ?? row.join)
+        ? { join: num(row.join_timestamp ?? row.join_time ?? row.join) }
+        : {}),
+    });
+  }
+  const guildMembers = [...guildMemberMap.values()];
   const version = body.unit_list ? (body.runes?.[0]?.ancient !== undefined ? "SWEX / SWOP" : "SWEX") : "未知";
 
   // RTA（世界競技場）：一般與 RTA 共用符文 / 神器庫，但裝備配置是兩套獨立清單。
@@ -723,6 +748,7 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
       wizard: String(wizard ?? ""),
       wizardId,
       guild: guild || undefined,
+      ...(guildMembers.length > 0 ? { guildMembers } : {}),
       units,
       runes,
       artifacts,

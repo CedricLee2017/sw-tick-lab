@@ -10,6 +10,7 @@ import {
   guildUnitRows,
   guildUnitStats,
   loadGuildData,
+  mergeGuildRoster,
   parseGuildData,
   readGuildLogFile,
   readGuildLogText,
@@ -146,11 +147,34 @@ export default function GuildPage() {
   const [compareUnit, setCompareUnit] = useState<GuildUnit | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const accountGuildMembers = account?.guildMembers;
+  const accountGuildName = account?.guild ?? "";
+  // 讀取已匯入的公會隊伍資料，並用目前帳號存檔內的 guild.guild_members 自動更新成員名單
   useEffect(() => {
+    let alive = true;
     void loadGuildData().then((d) => {
-      if (d) setData(d);
+      if (!alive) return;
+      if (!accountGuildMembers || accountGuildMembers.length === 0) {
+        if (d) setData(d);
+        return;
+      }
+      setData((prev) => {
+        const base = prev ?? d ?? null;
+        const next = mergeGuildRoster(base, accountGuildMembers, accountGuildName, Date.now());
+        const same =
+          base &&
+          base.rosterUpdatedAt != null &&
+          JSON.stringify(base.members) === JSON.stringify(next.members) &&
+          JSON.stringify(base.guilds) === JSON.stringify(next.guilds);
+        if (same) return base;
+        void saveGuildData(next);
+        return next;
+      });
     });
-  }, []);
+    return () => {
+      alive = false;
+    };
+  }, [accountGuildMembers, accountGuildName]);
 
   const rows = useMemo(() => guildUnitRows(data), [data]);
   const summaries = useMemo(() => guildMemberSummaries(data, rows), [data, rows]);
@@ -186,10 +210,40 @@ export default function GuildPage() {
       const parsed = parseGuildData(texts, Date.now(), blocks);
       setWarnings(parsed.warnings);
       if (parsed.data.members.length > 0) {
-        await saveGuildData(parsed.data);
-        setData(parsed.data);
+        const hasDecks = parsed.data.members.some((member) => member.decks.length > 0);
+        // 只匯入到名單（例如直接拖入帳號 JSON 或只有 GetGuildInfo）時，保留原本已匯入的隊伍資料
+        const roster = parsed.data.members
+          .filter((member) => member.roster)
+          .map((member) => member.roster! as NonNullable<typeof member.roster>);
+        const next =
+          !hasDecks && data && data.members.length > 0
+            ? mergeGuildRoster(
+                data,
+                roster.map((entry) => ({
+                  wizardId: entry.wizardId,
+                  name: entry.name,
+                  guildId: entry.guildId,
+                  level: entry.level,
+                  grade: entry.grade,
+                  lastLogin: entry.lastLogin,
+                  join: entry.join,
+                })),
+                account?.guild ?? parsed.data.guilds[0]?.name ?? "",
+                Date.now(),
+              )
+            : parsed.data;
+        const finalData =
+          accountGuildMembers && accountGuildMembers.length > 0
+            ? mergeGuildRoster(next, accountGuildMembers, accountGuildName, Date.now())
+            : next;
+        await saveGuildData(finalData);
+        setData(finalData);
         setCompareMaster(0);
-        notify(`已匯入 ${parsed.data.members.length} 位成員的公會資料`);
+        notify(
+          hasDecks
+            ? `已匯入 ${finalData.members.length} 位成員的公會資料`
+            : `已更新 ${finalData.members.length} 位成員的公會名單`,
+        );
       } else {
         notify("沒有解析到公會資料", "err");
       }
@@ -311,7 +365,9 @@ export default function GuildPage() {
             {account?.guild && <span className="dim tiny">{account.guild}</span>}
           </div>
           <div className="card-sub">
-            {totals.members} 位成員 · {totals.decks} 支隊伍 · {totals.units} 隻魔靈 · 資料 {new Date(data.importedAt).toLocaleString("zh-TW")}
+            {totals.members} 位成員 · {totals.decks} 支隊伍 · {totals.units} 隻魔靈 · 資料{" "}
+            {new Date(data.importedAt).toLocaleString("zh-TW")}
+            {data.rosterUpdatedAt ? ` · 名單更新 ${new Date(data.rosterUpdatedAt).toLocaleString("zh-TW")}` : ""}
           </div>
         </div>
         <div className="row wrap" style={{ gap: 8 }}>

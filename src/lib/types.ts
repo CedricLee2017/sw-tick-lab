@@ -264,6 +264,17 @@ export interface Deck {
   battlePower?: number;
 }
 
+/** 帳號存檔內帶的公會成員名單（guild.guild_members），用來更新公會頁成員清單 */
+export interface AccountGuildMember {
+  wizardId: number;
+  name: string;
+  guildId: number;
+  level: number;
+  grade: number;
+  lastLogin?: number;
+  join?: number;
+}
+
 export interface Account {
   fileName: string;
   importedAt: number;
@@ -275,6 +286,8 @@ export interface Account {
   wizardId?: number;
   /** 遊戲內公會名稱（guild.guild_info.name）；沒有公會或舊存檔可能沒有 */
   guild?: string;
+  /** 遊戲內公會目前成員名單（guild.guild_members；舊存檔沒有） */
+  guildMembers?: AccountGuildMember[];
   units: Unit[];
   runes: Rune[];
   artifacts: Artifact[];

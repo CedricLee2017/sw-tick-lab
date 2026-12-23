@@ -3,7 +3,7 @@ import { del, get, set } from "idb-keyval";
 import { MONSTER_MAP } from "../store";
 import { parseArtifact, parseRune } from "./parse";
 import { baseStats, defaultBonus, runeEfficiency, statsForRunes } from "./stats";
-import type { Artifact, Rune, Stats } from "./types";
+import type { AccountGuildMember, Artifact, Rune, Stats } from "./types";
 
 export type GuildDeckSource = "test" | "siege";
 
@@ -55,6 +55,59 @@ export interface GuildData {
   members: GuildMember[];
   /** 名單上出現的公會（名稱） */
   guilds: { id: number; name: string }[];
+  /** 最近一次從帳號存檔／匯入更新公會成員名單的時間 */
+  rosterUpdatedAt?: number;
+}
+
+/**
+ * 用最新公會成員名單更新 GuildData：保留既有成員的隊伍（符文／神器）資料，
+ * 更新名稱 / 等級 / 職位 / 最後登入，加入新成員並移除已退會成員。
+ */
+export function mergeGuildRoster(
+  data: GuildData | null,
+  roster: AccountGuildMember[],
+  guildName = "",
+  now = Date.now(),
+): GuildData {
+  const existing = new Map((data?.members ?? []).map((member) => [member.wizardId, member]));
+  const members: GuildMember[] = roster
+    .filter((entry) => entry && entry.wizardId)
+    .map((entry) => {
+      const old = existing.get(entry.wizardId);
+      const rosterEntry: GuildRosterEntry = {
+        wizardId: entry.wizardId,
+        name: entry.name || old?.name || `#${entry.wizardId}`,
+        guildId: entry.guildId || old?.roster?.guildId || 0,
+        level: entry.level || old?.roster?.level || 0,
+        grade: entry.grade,
+        ...(entry.lastLogin ? { lastLogin: entry.lastLogin } : old?.roster?.lastLogin ? { lastLogin: old.roster.lastLogin } : {}),
+        ...(entry.join ? { join: entry.join } : old?.roster?.join ? { join: old.roster.join } : {}),
+      };
+      return {
+        wizardId: entry.wizardId,
+        name: rosterEntry.name,
+        decks: old?.decks ?? [],
+        roster: rosterEntry,
+      };
+    });
+  const guilds = data?.guilds ? [...data.guilds] : [];
+  const guildId = roster.find((entry) => entry.guildId)?.guildId || 0;
+  const name = guildName.trim();
+  if (name) {
+    if (guildId) {
+      if (!guilds.some((g) => g.id === guildId)) guilds.unshift({ id: guildId, name });
+      else guilds.forEach((g) => { if (g.id === guildId) g.name = name; });
+    } else if (!guilds.some((g) => g.name === name)) {
+      guilds.unshift({ id: 0, name });
+    }
+  }
+  return {
+    importedAt: data?.importedAt ?? now,
+    files: data?.files ?? [],
+    members,
+    guilds,
+    rosterUpdatedAt: now,
+  };
 }
 
 export interface GuildParseResult {
