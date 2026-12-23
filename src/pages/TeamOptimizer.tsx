@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Gauge, Layers, Loader2, Lock, Pin, Plus, RotateCcw, Save, Search,
+  AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronUp, Copy, Gauge, Layers, Loader2, Lock, Pin, Plus, RotateCcw, Save, Search,
   Shirt, Trash2, Users, Wand2, X, Zap,
 } from "lucide-react";
 import { monsterLabel, unitLabel, useLibrary, useStore, type DeckFav, type DeckFavUnit } from "../store";
@@ -3795,9 +3795,49 @@ export default function TeamOptimizerPage() {
               )}
 
               <div className="tiny dim" style={{ marginTop: 5 }}>
-                點表格列（手機點組合卡）即會打開該組的符文卡片，再按上方「表格」可回來；點欄位標題可依該數值排序，再點一次切換高低。
+                點表格列（手機點組合卡）即會打開該組的符文卡片，再按上方的「← 返回結果表格」可回來；點欄位標題可依該數值排序，再點一次切換高低。
                 每一隻魔靈的欄位都有自己的顏色與色塊邊框，滑過表格列時顏色會加深，方便追蹤數值。
                 「技能傷害」以自動挑選的技能（優先 S1～S3 的最高階技能）估算，滑過欄位可看技能名稱；搜尋目標改由「預設定位」與焦點決定。
+              </div>
+            </div>
+          )}
+
+          {resultView === "cards" && (
+            <div className="team-cards-nav">
+              <button
+                type="button"
+                className="btn btn-sm team-back-table"
+                onClick={() => {
+                  setResultView("table");
+                  window.setTimeout(() => {
+                    document.getElementById("team-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }, 60);
+                }}
+              >
+                <ArrowLeft size={14} /> 返回結果表格
+              </button>
+              <span className="team-cards-pos">
+                第 <b className="gold">{altIndex + 1}</b> / {allPlans.length} 組
+              </span>
+              <div className="row" style={{ gap: 5, marginLeft: "auto" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={altIndex <= 0}
+                  onClick={() => setAltIndex(Math.max(0, altIndex - 1))}
+                  title="上一組配隊結果"
+                >
+                  ‹ 上一組
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={altIndex >= allPlans.length - 1}
+                  onClick={() => setAltIndex(Math.min(allPlans.length - 1, altIndex + 1))}
+                  title="下一組配隊結果"
+                >
+                  下一組 ›
+                </button>
               </div>
             </div>
           )}
@@ -3951,6 +3991,20 @@ export default function TeamOptimizerPage() {
             <button type="button" className="btn btn-sm" onClick={lockPlan}><Lock size={13} /> {teams > 1 ? "鎖定全部符文" : "鎖定這隊符文"}</button>
             <button type="button" className="btn btn-sm" onClick={savePlan}><Save size={13} /> {teams > 1 ? `儲存 ${teams} 隊` : "儲存到儲存庫"}</button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={copyPlan}><Copy size={13} /> 複製清單</button>
+            {resultView === "cards" && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setResultView("table");
+                  window.setTimeout(() => {
+                    document.getElementById("team-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }, 60);
+                }}
+              >
+                <ArrowLeft size={13} /> 返回結果表格
+              </button>
+            )}
             <button type="button" className="btn btn-sm btn-ghost" onClick={runPrimary}><Gauge size={13} /> 重新配一次</button>
           </div>
           <div className="tiny dim" style={{ marginTop: 6 }}>
