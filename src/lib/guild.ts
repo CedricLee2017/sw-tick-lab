@@ -171,6 +171,7 @@ function makeUnit(
  */
 /** 公會頁會用到的 API；FullLogger 裡沒有這些就代表這次沒抓到公會資料 */
 export const GUILD_COMMANDS = [
+  "GetGuildInfo",
   "GetGuildTestDeckDetail",
   "GetGuildTestDeckList",
   "GetGuildSiegeDefenseDeckListAlly",
@@ -192,25 +193,33 @@ function ingestBlocks(
   const names = new Map<number, string>();
   const decks = new Map<string, DeckDraft>();
   const roster = new Map<number, GuildRosterEntry>();
+  /** GetGuildInfo 的目前公會成員名單（優先於對戰摘要的 member_info_list） */
+  const guildInfoRoster = new Map<number, GuildRosterEntry>();
   const wizards = new Map<number, GuildRosterEntry>();
   const guilds = new Map<number, string>();
 
   const addRoster = (target: Map<number, GuildRosterEntry>, raw: any, withGrade: boolean) => {
-    const wizardId = num(raw?.wizard_id);
+    const wizardId = num(raw?.wizard_id ?? raw?.wizardId);
     if (!wizardId) return;
-    const name = String(raw?.wizard_name ?? "");
+    const name = String(raw?.wizard_name ?? raw?.wizardName ?? raw?.name ?? "");
     if (name) names.set(wizardId, name);
-    const guildId = num(raw?.guild_id);
+    const guildId = num(raw?.guild_id ?? raw?.guildId);
     if (guildId && raw?.guild_name) guilds.set(guildId, String(raw.guild_name));
     const existing = target.get(wizardId) ?? roster.get(wizardId);
+    const rawGrade = raw?.grade ?? raw?.guild_grade ?? raw?.member_grade;
+    const grade =
+      withGrade && rawGrade != null && Number.isFinite(Number(rawGrade))
+        ? num(rawGrade)
+        : existing?.grade ?? 0;
     target.set(wizardId, {
       wizardId,
       name: name || existing?.name || "",
       guildId: guildId || existing?.guildId || 0,
-      level: num(raw?.wizard_level) || existing?.level || 0,
-      grade: withGrade ? num(raw?.grade) : existing?.grade ?? 0,
-      lastLogin: num(raw?.last_login_timestamp) || existing?.lastLogin,
-      join: num(raw?.join_timestamp) || existing?.join,
+      level: num(raw?.wizard_level ?? raw?.level) || existing?.level || 0,
+      grade,
+      lastLogin:
+        num(raw?.last_login_timestamp ?? raw?.last_login ?? raw?.last_login_time) || existing?.lastLogin,
+      join: num(raw?.join_timestamp ?? raw?.join_time ?? raw?.join) || existing?.join,
     });
   };
 
@@ -227,7 +236,7 @@ function ingestBlocks(
     return draft;
   };
 
-  for (const { response } of blocks) {
+  for (const { command, response } of blocks) {
     const r = response;
     if (!r || typeof r !== "object") continue;
 
@@ -236,7 +245,38 @@ function ingestBlocks(
       const id = num(g?.guild_id);
       if (id && g?.guild_name) guilds.set(id, String(g.guild_name));
     }
-    for (const w of asArray<any>(r.member_info_list)) addRoster(roster, w, true);
+    // GetGuildInfo：目前公會名單（guild.guild_info + guild.guild_members）；比對戰摘要的成員名單更完整
+    const guildRoot = r.guild && typeof r.guild === "object" ? r.guild : r;
+    const guildInfo = guildRoot?.guild_info ?? r.guild_info;
+    if (guildInfo && typeof guildInfo === "object") {
+      const gid = num(guildInfo.guild_id ?? guildInfo.id);
+      const gname = String(guildInfo.guild_name ?? guildInfo.name ?? "");
+      if (gid && gname) guilds.set(gid, gname);
+    }
+    const memberLists = [
+      guildRoot?.guild_members,
+      r.guild_members,
+      guildRoot?.guild_member_list,
+      r.guild_member_list,
+      guildRoot?.member_info_list,
+      r.member_info_list,
+    ];
+    const guildIdHint = num(guildInfo?.guild_id ?? guildInfo?.id) || 0;
+    const isGuildInfoBlock =
+      command === "GetGuildInfo" ||
+      (!command && Boolean(guildRoot?.guild_members ?? r.guild_members));
+    const rosterTarget = isGuildInfoBlock ? guildInfoRoster : roster;
+    for (const list of memberLists) {
+      for (const row of asArray<any>(list)) {
+        const raw = row?.member_info ?? row?.member ?? row;
+        if (!raw || typeof raw !== "object") continue;
+        addRoster(
+          rosterTarget,
+          raw.guild_id || !guildIdHint ? raw : { ...raw, guild_id: guildIdHint },
+          true,
+        );
+      }
+    }
     for (const w of asArray<any>(r.wizard_info_list)) {
       addRoster(wizards, w, false);
       const id = num(w?.wizard_id);
@@ -282,15 +322,16 @@ function ingestBlocks(
     }
 
   // 組成成員 → 隊伍 → 魔靈（名單上的成員即使沒有隊伍也會列出）
-  const rosterList = roster.size > 0 ? [...roster.values()] : [...wizards.values()];
+  const effectiveRoster = guildInfoRoster.size > 0 ? guildInfoRoster : roster;
+  const rosterList = effectiveRoster.size > 0 ? [...effectiveRoster.values()] : [...wizards.values()];
   const byMember = new Map<number, GuildMember>();
   const ensure = (wizardId: number): GuildMember => {
     let member = byMember.get(wizardId);
     if (!member) {
-      const entry = roster.get(wizardId) ?? wizards.get(wizardId);
+      const entry = effectiveRoster.get(wizardId) ?? roster.get(wizardId) ?? wizards.get(wizardId);
       member = {
         wizardId,
-        name: names.get(wizardId) || entry?.name || `#${wizardId}`,
+        name: entry?.name || names.get(wizardId) || `#${wizardId}`,
         decks: [],
         roster: entry,
       };

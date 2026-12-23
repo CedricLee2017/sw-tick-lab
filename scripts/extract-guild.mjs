@@ -18,6 +18,7 @@ import path from "node:path";
 import readline from "node:readline";
 
 const WANTED = new Set([
+  "GetGuildInfo",
   "GetGuildTestDeckDetail",
   "GetGuildTestDeckList",
   "GetGuildSiegeDefenseDeckListAlly",
@@ -44,6 +45,15 @@ function trim(command, response) {
   }
   if (command === "GetGuildSiegeDefenseDeckListAlly") {
     return { defense_deck_list: response.defense_deck_list };
+  }
+  if (command === "GetGuildInfo") {
+    const guild = response.guild && typeof response.guild === "object" ? response.guild : response;
+    return {
+      guild: {
+        guild_info: guild.guild_info ?? response.guild_info,
+        guild_members: guild.guild_members ?? response.guild_members ?? response.member_info_list,
+      },
+    };
   }
   if (command === "GetGuildSiegeMatchupInfo") {
     return {

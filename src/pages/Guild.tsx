@@ -290,8 +290,8 @@ export default function GuildPage() {
               </div>
             )}
             <div className="tiny dim" style={{ lineHeight: 1.8 }}>
-              資料怎麼來：用 SWEX 匯出 <span className="mono">full_log.txt</span>（FullLogger）直接拖進來，或在遊戲裡開一下「公會測試隊伍 / 據點戰隊友防守」讓 SWEX 記錄到{" "}
-              <span className="mono">GetGuildTestDeckDetail</span> / <span className="mono">GetGuildSiegeDefenseDeckListAlly</span>。
+              資料怎麼來：用 SWEX 匯出 <span className="mono">full_log.txt</span>（FullLogger）直接拖進來，或在遊戲裡開一下「公會資訊／成員名單」與「公會測試隊伍 / 據點戰隊友防守」，讓 SWEX 記錄到{" "}
+              <span className="mono">GetGuildInfo</span>（最新公會成員名單）、<span className="mono">GetGuildTestDeckDetail</span> / <span className="mono">GetGuildSiegeDefenseDeckListAlly</span>。
               也可以先跑 <span className="mono">npm run data:guild -- --log "…\full_log.txt"</span> 產生 guild.json 再匯入。
               只有這兩種 API 含完整符文 / 神器；敵方防守只有魔靈資訊。資料只存在這台裝置的瀏覽器。
             </div>
