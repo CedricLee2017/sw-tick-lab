@@ -2164,7 +2164,7 @@ export default function TeamOptimizerPage() {
             type="button"
             className="btn btn-sm"
             onClick={() => setTeamPresetModal({ name: "", desc: "" })}
-            title="把目前這一隊的定位稱呼、出手順序、套裝、速度條件與面板要求存成隊型"
+            title="把目前這一隊的出手順序、套裝、速度條件與面板要求存成隊型"
           >
             <Plus size={12} /> 新增隊型
           </button>
@@ -2178,44 +2178,51 @@ export default function TeamOptimizerPage() {
               <Trash2 size={12} />
             </button>
           )}
-          <select className="select" style={{ width: 180 }} value={content} onChange={(e) => { setContent(e.target.value as DeckContext); setPlan(null); resetSequence(); }}>
-            {(["arena", "guild", "dungeon"] as DeckContext[]).map((c) => <option key={c} value={c}>{DECK_CONTEXT_LABEL[c]}</option>)}
-          </select>
-          <select className="select" style={{ width: 170 }} value={budgetKey} onChange={(e) => { setBudgetKey(e.target.value as BudgetKey); if (optMode === "sequential") resetSequence(); }}>
-            {(Object.keys(BUDGETS) as BudgetKey[]).map((k) => <option key={k} value={k}>預算：{BUDGETS[k].label}（{BUDGETS[k].hint}）</option>)}
-          </select>
-          <select
-            className="select"
-            style={{ width: 150 }}
-            value={resultCount}
-            onChange={(e) => {
-              setResultCount(Number(e.target.value));
-              setPlan(null);
-              setAltIndex(0);
-              if (optMode === "sequential") resetSequence();
-            }}
-            title={
-              optMode === "team"
-                ? "一次回傳並可切換瀏覽的隊伍數量；數量越多，運算時間越長"
-                : "逐隻配時，每一隻要列出幾組候選配裝；數量越多，運算時間越長"
-            }
-          >
-            {RESULT_COUNTS.map((n) => (
-              <option key={n} value={n}>
-                {optMode === "team" ? "結果" : "候選"}：{n} 組{optMode === "team" ? "隊伍" : "配裝"}
-              </option>
-            ))}
-          </select>
         </div>
-        <div className="tiny dim team-help" style={{ marginTop: 6 }}>
-          自訂隊型會保存這台裝置的第一隊設定（定位稱呼、出手順序、套裝 3×2／主屬性、面板速度或 Tick、面板下限）；不綁定魔靈，套用時再選隊員。
-          「結果」可一次產生 5～100 組隊伍，翻頁瀏覽後再挑一組上符；數量越多，運算時間越長。
-          「逐隻配＋排除」模式則把這個數量當成單隻魔靈的候選配裝數。
-        </div>
+        <details className="team-advanced" style={{ marginTop: 8 }}>
+          <summary>
+            進階設定：{DECK_CONTEXT_LABEL[content]} · 預算 {BUDGETS[budgetKey].label} · {optMode === "team" ? "結果" : "候選"} {resultCount} 組
+          </summary>
+          <div className="row wrap form-selects" style={{ gap: 8, marginTop: 8 }}>
+            <select className="select" style={{ width: 180 }} value={content} onChange={(e) => { setContent(e.target.value as DeckContext); setPlan(null); resetSequence(); }}>
+              {(["arena", "guild", "dungeon"] as DeckContext[]).map((c) => <option key={c} value={c}>{DECK_CONTEXT_LABEL[c]}</option>)}
+            </select>
+            <select className="select" style={{ width: 170 }} value={budgetKey} onChange={(e) => { setBudgetKey(e.target.value as BudgetKey); if (optMode === "sequential") resetSequence(); }}>
+              {(Object.keys(BUDGETS) as BudgetKey[]).map((k) => <option key={k} value={k}>預算：{BUDGETS[k].label}（{BUDGETS[k].hint}）</option>)}
+            </select>
+            <select
+              className="select"
+              style={{ width: 150 }}
+              value={resultCount}
+              onChange={(e) => {
+                setResultCount(Number(e.target.value));
+                setPlan(null);
+                setAltIndex(0);
+                if (optMode === "sequential") resetSequence();
+              }}
+              title={
+                optMode === "team"
+                  ? "一次回傳並可切換瀏覽的隊伍數量；數量越多，運算時間越長"
+                  : "逐隻配時，每一隻要列出幾組候選配裝；數量越多，運算時間越長"
+              }
+            >
+              {RESULT_COUNTS.map((n) => (
+                <option key={n} value={n}>
+                  {optMode === "team" ? "結果" : "候選"}：{n} 組{optMode === "team" ? "隊伍" : "配裝"}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="tiny dim team-help" style={{ marginTop: 6 }}>
+            自訂隊型會保存這台裝置的第一隊設定（出手順序、套裝 3×2／主屬性、面板速度或 Tick、面板下限）；不綁定魔靈，套用時再選隊員。
+            「結果」可一次產生 5～100 組隊伍，翻頁瀏覽後再挑一組上符；數量越多，運算時間越長。
+            「逐隻配＋排除」模式則把這個數量當成單隻魔靈的候選配裝數。
+          </div>
+        </details>
 
         <div className="row wrap team-help" style={{ gap: 8, marginTop: 8 }}>
           <span className="tiny" style={{ color: "var(--gold, #f2c65c)" }}>
-            速度隊長技 % 改成每隊各自設定（在下方每一隊的標題列），每隻也能在卡片上個別覆寫，留空 = 跟隨該隊。
+            速度隊長技 % 每隊各自設定（下方每隊標題列），每隻也能在「進階調整」個別覆寫，留空 = 跟隨該隊。
           </span>
           {rta && <span className="tiny dim">RTA 模式：Tick 以 1.5% 計算，且不含一般建築</span>}
         </div>
@@ -2385,31 +2392,37 @@ export default function TeamOptimizerPage() {
                   </button>
                 </label>
                 <label>
-                  <span>定位稱呼</span>
-                  <input
-                    className="input"
-                    value={m.title}
-                    maxLength={20}
-                    placeholder="例如：一速打手"
-                    onChange={(e) => updateMember(i, { title: e.target.value })}
-                    title="顯示在卡片上的角色名稱；儲存自訂隊型時會一起保存"
-                  />
-                </label>
-                <label>
-                  <span>權重</span>
-                  <NumberInput className="input mono" min={1} max={10} value={m.weight} onChange={(v) => updateMember(i, { weight: Math.max(1, Math.min(10, v)) })} />
-                </label>
-                <label>
-                  <span>優先順序</span>
-                  <select
-                    className="select"
-                    value={m.priority}
-                    onChange={(e) => updateMember(i, { priority: Number(e.target.value) || 0 })}
-                    title="1 = 最優先。設定後會先讓第 1 優先的魔靈拿到最高目標分數，再依序最大化其他魔靈；所有符文仍不可重複。"
-                  >
-                    <option value={0}>不指定</option>
-                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
+                  <span>攻擊順序</span>
+                  <div className="order-stepper">
+                    <NumberInput
+                      className="input mono"
+                      min={1}
+                      max={10}
+                      value={m.order}
+                      onChange={(v) => updateMember(i, { order: Math.max(1, Math.min(10, v)) })}
+                      title="1 = 最先出手；接速以鏡像對手的攻擊條為門檻"
+                    />
+                    <span className="order-stepper-btns">
+                      <button
+                        type="button"
+                        className="order-step"
+                        aria-label="攻擊順序往前"
+                        title="往前一位"
+                        onClick={() => updateMember(i, { order: Math.max(1, m.order - 1) })}
+                      >
+                        <ChevronUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="order-step"
+                        aria-label="攻擊順序往後"
+                        title="往後一位"
+                        onClick={() => updateMember(i, { order: Math.min(10, m.order + 1) })}
+                      >
+                        <ChevronDown size={13} />
+                      </button>
+                    </span>
+                  </div>
                 </label>
                 <div className="team-mode">
                   <span>速度條件</span>
@@ -2457,6 +2470,22 @@ export default function TeamOptimizerPage() {
                     <NumberInput className="input mono" min={0} max={20} value={m.tick} onChange={(v) => updateMember(i, { tick: Math.max(0, Math.min(20, v)) })} title="0 = 不限；此模式不採用面板速度" />
                   </label>
                 )}
+              </div>
+
+              <details className="team-advanced">
+                <summary>進階調整（提條、隊長技、權重、套裝、數值上下限、焦點）</summary>
+                {laterCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    style={{ marginTop: 8 }}
+                    onClick={() => propagateBoost(i)}
+                    title="把這隻當成提條來源：數值複製到後面出手的成員，這隻自己不會套用"
+                  >
+                    <Zap size={12} /> 提條／強化帶入後續 {laterCount} 隻
+                  </button>
+                )}
+                <div className="team-fields">
                 <label>
                   <span>面板速度上限（額外）</span>
                   <NumberInput
@@ -2467,39 +2496,6 @@ export default function TeamOptimizerPage() {
                     onChange={(v) => updateMember(i, { panelExtraMax: Math.max(0, v) })}
                     title="0 = 不限；和上面的面板速度用同一種單位（基礎速度與隊長技以外的額外速度）"
                   />
-                </label>
-                <label>
-                  <span>攻擊順序</span>
-                  <div className="order-stepper">
-                    <NumberInput
-                      className="input mono"
-                      min={1}
-                      max={10}
-                      value={m.order}
-                      onChange={(v) => updateMember(i, { order: Math.max(1, Math.min(10, v)) })}
-                      title="1 = 最先出手；接速以鏡像對手的攻擊條為門檻"
-                    />
-                    <span className="order-stepper-btns">
-                      <button
-                        type="button"
-                        className="order-step"
-                        aria-label="攻擊順序往前"
-                        title="往前一位"
-                        onClick={() => updateMember(i, { order: Math.max(1, m.order - 1) })}
-                      >
-                        <ChevronUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="order-step"
-                        aria-label="攻擊順序往後"
-                        title="往後一位"
-                        onClick={() => updateMember(i, { order: Math.min(10, m.order + 1) })}
-                      >
-                        <ChevronDown size={13} />
-                      </button>
-                    </span>
-                  </div>
                 </label>
                 <label>
                   <span>提條 %</span>
@@ -2551,21 +2547,26 @@ export default function TeamOptimizerPage() {
                   <span>暴率下限</span>
                   <NumberInput className="input mono" min={0} max={100} value={m.min.cr ?? 0} onChange={(v) => patchMin(i, "cr", Math.max(0, Math.min(100, v)))} />
                 </label>
-              </div>
-
-              {laterCount > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => propagateBoost(i)}
-                  title="把這隻當成提條來源：數值複製到後面出手的成員，這隻自己不會套用"
-                >
-                  <Zap size={12} /> 提條／強化帶入後續 {laterCount} 隻
-                </button>
-              )}
+                <label>
+                  <span>權重</span>
+                  <NumberInput className="input mono" min={1} max={10} value={m.weight} onChange={(v) => updateMember(i, { weight: Math.max(1, Math.min(10, v)) })} />
+                </label>
+                <label>
+                  <span>優先順序</span>
+                  <select
+                    className="select"
+                    value={m.priority}
+                    onChange={(e) => updateMember(i, { priority: Number(e.target.value) || 0 })}
+                    title="1 = 最優先。設定後會先讓第 1 優先的魔靈拿到最高目標分數，再依序最大化其他魔靈；所有符文仍不可重複。"
+                  >
+                    <option value={0}>不指定</option>
+                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                </div>
 
               <details className="team-advanced">
-                <summary>套裝 / 主屬性</summary>
+                <summary>套裝 / 主屬性 / 數值上下限</summary>
                 <div className="team-mode" style={{ marginBottom: 8 }}>
                   <span>套裝模式</span>
                   <div className="seg" role="radiogroup" aria-label={`第 ${i + 1} 隻套裝模式`}>
@@ -2715,10 +2716,14 @@ export default function TeamOptimizerPage() {
                 </div>
               </details>
 
-              <FocusEditor
-                value={m.focus}
-                onChange={(focus) => updateMember(i, { focus })}
-              />
+              <details className="team-advanced">
+                <summary>焦點屬性（{m.focus.length} 組）</summary>
+                <FocusEditor
+                  value={m.focus}
+                  onChange={(focus) => updateMember(i, { focus })}
+                />
+              </details>
+              </details>
               {(pinned || m.includeRunes.length > 0) && (
                 <div className="tiny dim" style={{ marginTop: 4 }}>
                   已固定 {m.includeRunes.length} 顆符文
@@ -3888,7 +3893,7 @@ export default function TeamOptimizerPage() {
               onChange={(e) => setTeamPresetModal({ ...teamPresetModal, desc: e.target.value })}
             />
             <div className="tiny dim" style={{ marginTop: 8, lineHeight: 1.7 }}>
-              會儲存目前第 1 隊的 {size} 隻設定（定位稱呼、出手順序、套裝、主屬性、速度或 Tick、面板下限）。
+              會儲存目前第 1 隊的 {size} 隻設定（出手順序、套裝、主屬性、速度或 Tick、面板下限）。
               隊型不綁定魔靈，套用後再選隊員；同名隊型會直接覆寫。
             </div>
           </div>
