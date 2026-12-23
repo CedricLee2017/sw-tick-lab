@@ -51,6 +51,16 @@ const TEAM_REQ_STATS: [StatKey, string][] = [
   ["acc", "命中"],
 ];
 
+/** 每隻魔靈的進階調整分類（一次只顯示一類，避免三隻都展開時頁面過長） */
+type MemberAdvTab = "stats" | "sets" | "speed" | "misc" | "focus";
+const MEMBER_ADV_TABS: [MemberAdvTab, string][] = [
+  ["stats", "數值"],
+  ["sets", "套裝"],
+  ["speed", "速度"],
+  ["misc", "權重"],
+  ["focus", "焦點"],
+];
+
 /** 技能傷害目標固定使用的傷害選項（只用來排序，與實際對手無關） */
 const TEAM_DAMAGE_OPTS: DamageOptions = {
   crit: "average",
@@ -501,6 +511,8 @@ export default function TeamOptimizerPage() {
   const [openResults, setOpenResults] = useState<Set<number>>(() => new Set());
   /** 手機版：接速檢查是否展開 */
   const [openFollow, setOpenFollow] = useState(false);
+  /** 每隻魔靈目前在「進階調整」選中的分類（未選 = 數值） */
+  const [advTabs, setAdvTabs] = useState<Record<number, MemberAdvTab>>({});
 
   const toggleMemberOpen = (index: number) =>
     setOpenMembers((prev) => {
@@ -2256,6 +2268,19 @@ export default function TeamOptimizerPage() {
             : appliedPreset
               ? `preset:${appliedPreset.id}`
               : "";
+          const advTab = advTabs[i] ?? "stats";
+          const statReqCount = TEAM_REQ_STATS.filter(([key]) => (m.min[key] ?? 0) > 0 || (m.max[key] ?? 0) > 0).length;
+          const hasSets = m.set4 !== 0 || m.set2 !== 0 || m.set2b !== 0 || m.set2c !== 0 || Object.keys(m.mains).length > 0;
+          const hasSpeedExtras = m.panelExtraMax > 0 || m.boostPct > 0 || m.leadPct != null || m.speedBuff || m.artifactPct > 0;
+          const hasMisc = m.weight !== 1 || m.priority > 0;
+          const advAreas = [statReqCount > 0, hasSets, hasSpeedExtras, hasMisc, m.focus.length > 0].filter(Boolean).length;
+          const advTabHasValue: Record<MemberAdvTab, boolean> = {
+            stats: statReqCount > 0,
+            sets: hasSets,
+            speed: hasSpeedExtras,
+            misc: hasMisc,
+            focus: m.focus.length > 0,
+          };
           return (
             <Fragment key={i}>
               {isTeamStart && (
@@ -2484,19 +2509,26 @@ export default function TeamOptimizerPage() {
               </div>
 
               <details className="team-advanced">
-                <summary>進階調整（數值要求、套裝、速度細節、焦點）</summary>
-                {laterCount > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    style={{ marginTop: 8 }}
-                    onClick={() => propagateBoost(i)}
-                    title="把這隻當成提條來源：數值複製到後面出手的成員，這隻自己不會套用"
-                  >
-                    <Zap size={12} /> 提條／強化帶入後續 {laterCount} 隻
-                  </button>
-                )}
+                <summary>進階調整{advAreas > 0 ? `（已設定 ${advAreas} 區）` : ""}</summary>
+                <div className="team-adv-tabs" role="tablist" aria-label={`第 ${i + 1} 隻進階設定分類`}>
+                  {MEMBER_ADV_TABS.map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={advTab === key}
+                      className={`team-adv-tab ${advTab === key ? "on" : ""}`}
+                      title={advTabHasValue[key] ? `${label}（已設定）` : label}
+                      onClick={() => setAdvTabs((prev) => ({ ...prev, [i]: key }))}
+                    >
+                      {label}
+                      {advTabHasValue[key] && <span className="team-adv-dot" aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>
 
+                <div className="team-adv-panel" role="tabpanel">
+                {advTab === "stats" && (
                 <div className="team-adv-section">
                   <div className="team-adv-title">
                     數值要求
@@ -2541,10 +2573,12 @@ export default function TeamOptimizerPage() {
                     })}
                   </div>
                   <div className="tiny dim team-adv-note">
-                    下限不可大於上限；從預設隊載入時會自動帶入目前面板。速度請用上面的面板速度與下方「速度細節」。
+                    下限不可大於上限；從預設隊載入時會自動帶入目前面板。速度請用上面的面板速度與「速度」分頁。
                   </div>
                 </div>
+                )}
 
+                {advTab === "sets" && (
                 <div className="team-adv-section">
                   <div className="team-adv-title">套裝與主屬性</div>
                   <div className="team-mode" style={{ marginBottom: 8 }}>
@@ -2645,9 +2679,22 @@ export default function TeamOptimizerPage() {
                     </div>
                   )}
                 </div>
+                )}
 
+                {advTab === "speed" && (
                 <div className="team-adv-section">
                   <div className="team-adv-title">速度細節</div>
+                  {laterCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ marginTop: 6, marginBottom: 2 }}
+                      onClick={() => propagateBoost(i)}
+                      title="把這隻當成提條來源：數值複製到後面出手的成員，這隻自己不會套用"
+                    >
+                      <Zap size={12} /> 提條／強化帶入後續 {laterCount} 隻
+                    </button>
+                  )}
                   <div className="team-fields">
                     <label>
                       <span>面板速度上限（額外）</span>
@@ -2706,9 +2753,14 @@ export default function TeamOptimizerPage() {
                     </label>
                   </div>
                 </div>
+                )}
 
+                {advTab === "misc" && (
                 <div className="team-adv-section">
-                  <div className="team-adv-title">優化權重</div>
+                  <div className="team-adv-title">
+                    優化權重
+                    <span className="team-adv-hint">權重越高越優先拿高分；優先順序是硬性先後</span>
+                  </div>
                   <div className="team-fields">
                     <label>
                       <span>權重</span>
@@ -2728,14 +2780,15 @@ export default function TeamOptimizerPage() {
                     </label>
                   </div>
                 </div>
+                )}
 
-                <details className="team-advanced team-advanced-sub">
-                  <summary>焦點屬性（{m.focus.length} 組）</summary>
+                {advTab === "focus" && (
                   <FocusEditor
                     value={m.focus}
                     onChange={(focus) => updateMember(i, { focus })}
                   />
-                </details>
+                )}
+                </div>
               </details>
               {(pinned || m.includeRunes.length > 0) && (
                 <div className="tiny dim" style={{ marginTop: 4 }}>
