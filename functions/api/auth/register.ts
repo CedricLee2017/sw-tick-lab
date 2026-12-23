@@ -28,8 +28,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let user;
   try {
     user = await createUser(env.DB, { email, name, hash, salt, admin: isAdminEmail(env.ADMIN_EMAILS, email) });
-  } catch {
-    return bad(409, "這個 Email 已經註冊過了");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/UNIQUE constraint failed/i.test(message)) return bad(409, "這個 Email 已經註冊過了");
+    console.error("register failed", message);
+    return bad(500, "註冊失敗，請稍後再試");
   }
 
   const token = await signSession(newSession(user.id), env.SESSION_SECRET);

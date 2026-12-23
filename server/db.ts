@@ -4,8 +4,6 @@ export interface UserRow {
   name: string | null;
   picture: string | null;
   role: string;
-  /** 舊版方案欄位（保留在資料表，角色與頁面開放權限已改由 role + settings.member_features 決定） */
-  tier?: string;
   /** 會員綁定的遊戲 ID（wizard_id）；未綁定為 null */
   bound_wizard_id?: number | null;
   status: string;
@@ -70,11 +68,11 @@ export async function createUser(
   const now = Math.floor(Date.now() / 1000);
   const row = await db
     .prepare(
-      `INSERT INTO users (email, name, role, tier, status, password_hash, password_salt, password_updated_at, created_at, last_login_at)
-       VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7, ?7, ?7)
+      `INSERT INTO users (email, name, role, status, password_hash, password_salt, password_updated_at, created_at, last_login_at)
+       VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?6, ?6)
        RETURNING *`,
     )
-    .bind(input.email, input.name, input.admin ? "admin" : "user", input.admin ? "full" : "basic", input.hash, input.salt, now)
+    .bind(input.email, input.name, input.admin ? "admin" : "user", input.hash, input.salt, now)
     .first<UserRow>();
   if (!row) throw new Error("create user failed");
   return row;
