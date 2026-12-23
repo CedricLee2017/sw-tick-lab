@@ -12,6 +12,8 @@ interface AuthState {
   init: () => Promise<void>;
   /** 後台更新設定後立即套用到前端（例如會員功能開放清單） */
   setConfig: (config: ApiConfig) => void;
+  /** 重新讀取目前會員資料（例如上傳後取得新的遊戲 ID 綁定） */
+  refreshUser: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -57,6 +59,15 @@ export const useAuth = create<AuthState>((set) => ({
 
   setConfig: (config) => {
     set({ config });
+  },
+
+  refreshUser: async () => {
+    try {
+      const { user } = await api.me();
+      set({ user });
+    } catch {
+      /* 未登入或連線失敗時保留目前資料 */
+    }
   },
 
   register: async (email, name, password) => {

@@ -7,6 +7,8 @@ export interface ApiUser {
   picture: string | null;
   role: string;
   isAdmin: boolean;
+  /** 已綁定的遊戲 ID（wizard_id）；尚未綁定為 null */
+  boundWizardId: number | null;
   createdAt: number;
   lastLoginAt: number | null;
 }

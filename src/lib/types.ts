@@ -286,6 +286,8 @@ export interface Account {
   wizardId?: number;
   /** 遊戲內公會名稱（guild.guild_info.name）；沒有公會或舊存檔可能沒有 */
   guild?: string;
+  /** 存檔本身的匯出時間（Unix 秒，來自 JSON 的 tvalue / tvaluelocal / wizard_last_login）；舊存檔可能沒有 */
+  savedAt?: number;
   /** 遊戲內公會目前成員名單（guild.guild_members；舊存檔沒有） */
   guildMembers?: AccountGuildMember[];
   units: Unit[];

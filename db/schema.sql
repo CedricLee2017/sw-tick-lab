@@ -8,8 +8,10 @@ CREATE TABLE IF NOT EXISTS users (
   name                TEXT,
   picture             TEXT,
   role                TEXT    NOT NULL DEFAULT 'user',
-  -- 功能方案：basic = 基本分析；full = 完整功能（admin 一律視為 full）
+  -- 舊版方案欄位（已不再使用；角色與頁面開放改由 role + settings.member_features 決定）
   tier                TEXT    NOT NULL DEFAULT 'basic',
+  -- 會員綁定的遊戲 ID（wizard_id）：第一次成功上傳後綁定，只能上傳自己的 JSON
+  bound_wizard_id     INTEGER,
   status              TEXT    NOT NULL DEFAULT 'active',
   -- 密碼：瀏覽器端 PBKDF2 產生的 verifier，再用隨機 salt 做 SHA-256
   password_hash       TEXT,
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_bound_wizard ON users(bound_wizard_id) WHERE bound_wizard_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS login_attempts (
   key      TEXT PRIMARY KEY,
@@ -46,6 +49,11 @@ CREATE TABLE IF NOT EXISTS uploads (
   guild         TEXT,
   monster_count INTEGER,
   rune_count    INTEGER,
+  -- JSON 檔本身的匯出時間（Unix 秒；必須 14 天內）
+  source_time   INTEGER,
+  -- 'ok' = 正常；'wrong_guild' = 公會不是 -惡魔卡普拉-（仍會記錄給管理員查看）
+  review_status TEXT    NOT NULL DEFAULT 'ok',
+  review_note   TEXT,
   created_at    INTEGER NOT NULL,
   deleted_at    INTEGER,
   FOREIGN KEY (user_id) REFERENCES users(id)

@@ -39,11 +39,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const downloadName = (wizard ? `${wizard}-${row.file_name}` : row.file_name)
     .replace(/[\\/:*?"<>|\r\n]+/g, "_")
     .slice(0, 160);
+  // ?inline=1 時直接在瀏覽器查看原始 JSON，不加 attachment
+  const inline = new URL(request.url).searchParams.get("inline") === "1";
 
   return new Response(object.body, {
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
       "cache-control": "no-store",
     },
   });

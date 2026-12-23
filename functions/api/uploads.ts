@@ -1,6 +1,12 @@
 import type { Env } from "../../server/env";
 import { bad, json, sameOrigin } from "../../server/http";
 import { currentUser } from "../../server/auth";
+import {
+  REQUIRED_GUILD,
+  extractSaveMeta,
+  guildAllowed,
+  saveFreshness,
+} from "../../server/uploadPolicy";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const DAILY_LIMIT = 30;
@@ -46,6 +52,9 @@ interface MyUploadRow {
   monster_count: number | null;
   rune_count: number | null;
   created_at: number;
+  source_time: number | null;
+  review_status: string | null;
+  review_note: string | null;
 }
 
 /**
@@ -64,7 +73,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   try {
     const rows = await env.DB.prepare(
-      `SELECT id, file_name, size, wizard, guild, monster_count, rune_count, created_at
+      `SELECT id, file_name, size, wizard, guild, monster_count, rune_count, created_at,
+              source_time, review_status, review_note
        FROM uploads
        WHERE user_id = ?1 AND deleted_at IS NULL
        ORDER BY created_at DESC, id DESC
@@ -116,41 +126,121 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const now = Math.floor(Date.now() / 1000);
-  const wizard = decodeHeader(request.headers.get("x-sw-wizard")).trim().slice(0, 80) || null;
-  const guild = decodeHeader(request.headers.get("x-sw-guild")).trim().slice(0, 80) || null;
-  const rawWizardId = Number(request.headers.get("x-sw-wizard-id") ?? "");
-  const wizardId = Number.isInteger(rawWizardId) && rawWizardId > 0 ? rawWizardId : null;
+
+  let text: string;
+  try {
+    text = await request.text();
+  } catch {
+    return bad(400, "讀取檔案內容失敗");
+  }
+  if (!text.trim()) return bad(400, "沒有檔案內容");
+
+  // 從 JSON 內容判斷遊戲 ID、公會與匯出時間（不信任前端標頭）
+  const meta = extractSaveMeta(text);
+  const headerWizardId = Number(request.headers.get("x-sw-wizard-id") ?? "");
+  const wizardId =
+    meta.wizardId ?? (Number.isInteger(headerWizardId) && headerWizardId > 0 ? headerWizardId : null);
+  const wizard =
+    (meta.wizardName || decodeHeader(request.headers.get("x-sw-wizard")).trim()).slice(0, 80) || null;
+  const guild = (meta.guild || decodeHeader(request.headers.get("x-sw-guild")).trim()).slice(0, 80);
+  const sourceTime = meta.sourceTime;
+  const isAdmin = user.role === "admin";
+
+  if (!isAdmin) {
+    if (!wizardId) {
+      return bad(400, "無法讀取存檔的遊戲 ID（wizard_id），請重新用 SWEX 匯出 JSON 後再上傳。");
+    }
+    const fresh = saveFreshness(sourceTime, now);
+    if (!fresh.ok) return bad(400, fresh.message ?? "JSON 檔已超過 14 天，請重新匯出後再上傳。");
+    const bound = user.bound_wizard_id == null ? null : Number(user.bound_wizard_id);
+    if (bound && bound !== wizardId) {
+      return bad(
+        403,
+        `這份存檔的遊戲 ID（${wizardId}）不是你的帳號（${bound}）；會員只能上傳自己的 JSON 檔。`,
+      );
+    }
+    // 同一個遊戲 ID 只能綁定在一個會員帳號
+    const other = await env.DB.prepare(
+      "SELECT id FROM users WHERE bound_wizard_id = ?1 AND id <> ?2 LIMIT 1",
+    )
+      .bind(wizardId, user.id)
+      .first<{ id: number }>();
+    if (other) {
+      return bad(
+        403,
+        `這份存檔的遊戲 ID（${wizardId}）已綁定在其他會員帳號，會員只能上傳自己的 JSON 檔。`,
+      );
+    }
+  }
+
+  const guildOk = guildAllowed(guild);
+  const reviewStatus = guildOk ? "ok" : "wrong_guild";
+  const reviewNote = guildOk
+    ? null
+    : `只限公會 ${REQUIRED_GUILD}：這個存檔的公會是「${guild || "未知"}」。檔案已記錄，管理員可以查看與下載。`;
+
   const who = wizard ? `${safeSegment(wizard)}-` : "";
   const key = `saves/u${user.id}/${who}${stamp()}-${name}`;
   const monsters = Number(request.headers.get("x-sw-monsters") ?? 0) || null;
   const runes = Number(request.headers.get("x-sw-runes") ?? 0) || null;
 
   try {
-    await env.SAVES.put(key, request.body, {
+    await env.SAVES.put(key, text, {
       httpMetadata: { contentType: "application/json" },
-      customMetadata: { userId: String(user.id), fileName: name },
+      customMetadata: {
+        userId: String(user.id),
+        fileName: name,
+        reviewStatus,
+      },
     });
 
     const inserted = await env.DB.prepare(
-      `INSERT INTO uploads (user_id, file_id, object_key, storage, file_name, size, wizard, wizard_id, guild, monster_count, rune_count, created_at)
-       VALUES (?1, NULL, ?2, 'r2', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+      `INSERT INTO uploads (user_id, file_id, object_key, storage, file_name, size, wizard, wizard_id, guild, monster_count, rune_count, source_time, review_status, review_note, created_at)
+       VALUES (?1, NULL, ?2, 'r2', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
        RETURNING id`,
     )
-      .bind(user.id, key, name, size, wizard, wizardId, guild, monsters, runes, now)
+      .bind(
+        user.id,
+        key,
+        name,
+        size,
+        wizard,
+        wizardId,
+        guild || null,
+        monsters,
+        runes,
+        sourceTime,
+        reviewStatus,
+        reviewNote,
+        now,
+      )
       .first<{ id: number }>();
 
     await env.DB.prepare("UPDATE users SET consent_at = COALESCE(consent_at, ?1) WHERE id = ?2")
       .bind(now, user.id)
       .run();
 
-    // 同一個遊戲 ID 只保留最新一份；舊的 R2 檔案一起刪掉。
-    // 舊版紀錄沒有 wizard_id，退回用召喚師名稱比對（只比對自己的紀錄）。
+    // 第一次成功上傳（公會正確）時綁定會員的遊戲 ID；之後只能上傳同一個 wizard_id 的存檔
+    if (!isAdmin && guildOk && wizardId && user.bound_wizard_id == null) {
+      try {
+        await env.DB.prepare("UPDATE users SET bound_wizard_id = ?1 WHERE id = ?2 AND bound_wizard_id IS NULL")
+          .bind(wizardId, user.id)
+          .run();
+      } catch (err) {
+        // 同時有其他帳號綁定同一個遊戲 ID 時，唯一索引會擋下；這次上傳仍記錄，但不綁定
+        console.error("bind wizard id failed", err instanceof Error ? err.message : err);
+      }
+    }
+
+    // 同一個遊戲 ID 只保留最新一份有效存檔；舊的 R2 檔案一起刪掉。
+    // 公會不符的存檔會保留（不取代），讓管理員仍能查看／下載。
     let replaced = 0;
-    if (wizardId && inserted?.id) {
+    if (reviewStatus === "ok" && wizardId && inserted?.id) {
       try {
         const rows = await env.DB.prepare(
           `SELECT id, object_key, wizard, wizard_id FROM uploads
-           WHERE user_id = ?1 AND deleted_at IS NULL AND id <> ?2`,
+           WHERE user_id = ?1 AND deleted_at IS NULL AND id <> ?2
+             AND COALESCE(review_status, 'ok') = 'ok'`,
         )
           .bind(user.id, inserted.id)
           .all<{ id: number; object_key: string | null; wizard: string | null; wizard_id: number | null }>();
@@ -179,7 +269,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
     }
 
-    return json({ ok: true, key, name, replaced });
+    return json({
+      ok: true,
+      key,
+      name,
+      replaced,
+      reviewStatus,
+      warning: guildOk ? null : reviewNote,
+      sourceTime,
+    });
   } catch (err) {
     console.error("upload failed", err instanceof Error ? err.message : err);
     return bad(502, "存檔上傳失敗，請稍後再試");

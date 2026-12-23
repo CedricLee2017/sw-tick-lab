@@ -6,6 +6,8 @@ export interface UserRow {
   role: string;
   /** 舊版方案欄位（保留在資料表，角色與頁面開放權限已改由 role + settings.member_features 決定） */
   tier?: string;
+  /** 會員綁定的遊戲 ID（wizard_id）；未綁定為 null */
+  bound_wizard_id?: number | null;
   status: string;
   password_hash: string | null;
   password_salt: string | null;
@@ -23,6 +25,8 @@ export interface PublicUser {
   picture: string | null;
   role: string;
   isAdmin: boolean;
+  /** 會員綁定的遊戲 ID（wizard_id）；尚未上傳過則為 null */
+  boundWizardId: number | null;
   createdAt: number;
   lastLoginAt: number | null;
 }
@@ -37,6 +41,7 @@ export function isAdminEmail(adminEmails: string | undefined, email: string): bo
 }
 
 export function toPublicUser(row: UserRow): PublicUser {
+  const bound = row.bound_wizard_id == null ? null : Number(row.bound_wizard_id);
   return {
     id: row.id,
     email: row.email,
@@ -44,6 +49,7 @@ export function toPublicUser(row: UserRow): PublicUser {
     picture: row.picture,
     role: row.role,
     isAdmin: row.role === "admin",
+    boundWizardId: bound && Number.isFinite(bound) && bound > 0 ? bound : null,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
   };

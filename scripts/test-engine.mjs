@@ -64,6 +64,7 @@ const {
   setTowerSwords, otherSiegeGuild, siegeSwordOwner,
   EMPTY_SKILL_FILTER, matchesSkill, buildBestiary, effectGroups,
   canUseFeature, normalizeMemberFeatures, DEFAULT_MEMBER_FEATURES, MEMBER_FEATURE_CATALOG,
+  REQUIRED_GUILD, SAVE_MAX_AGE_DAYS, guildAllowed, checkSaveFreshness,
   EMPTY_LEADER_FILTER, matchesLeader, isLeaderFilterActive,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
@@ -3282,6 +3283,40 @@ check("會員功能開放：預設 9 個頁面、後台只給管理員、匯入�
   assert.deepEqual(normalizeMemberFeatures([]), []);
   assert.deepEqual([...normalizeMemberFeatures("bad")].sort(), defaults);
   assert.deepEqual([...normalizeMemberFeatures(undefined)].sort(), defaults);
+});
+
+check("存檔上傳限制：只限公會 -惡魔卡普拉-、JSON 匯出時間 14 天內", () => {
+  assert.equal(REQUIRED_GUILD, "-惡魔卡普拉-");
+  assert.equal(SAVE_MAX_AGE_DAYS, 14);
+  assert.equal(guildAllowed("-惡魔卡普拉-"), true);
+  assert.equal(guildAllowed(" -惡魔卡普拉- "), true);
+  assert.equal(guildAllowed("其他公會"), false);
+  assert.equal(guildAllowed(""), false);
+  const now = 1_800_000_000;
+  // 13 天前：有效；剛好 14 天：有效；14 天多 1 秒：失效
+  assert.equal(checkSaveFreshness(now - 13 * 86400, now * 1000).ok, true);
+  assert.equal(checkSaveFreshness(now - 14 * 86400, now * 1000).ok, true);
+  const old = checkSaveFreshness(now - 14 * 86400 - 1, now * 1000);
+  assert.equal(old.ok, false);
+  assert.ok(old.message?.includes("14 天"));
+  // 沒有時間或時間異常：失效
+  assert.equal(checkSaveFreshness(undefined, now * 1000).ok, false);
+  assert.equal(checkSaveFreshness(null, now * 1000).ok, false);
+  assert.equal(checkSaveFreshness(now + 2 * 86400, now * 1000).ok, false);
+  // parser 會從 tvalue 取出 savedAt 與 guild
+  const parsed = parseAccountJSON(JSON.stringify({
+    wizard_info: { wizard_id: 12345, wizard_name: "測試" },
+    guild: { guild_info: { name: "-惡魔卡普拉-" } },
+    unit_list: [],
+    runes: [{
+      rune_id: 1, slot_no: 1, set_id: 1, class: 6, rank: 5, upgrade_curr: 15,
+      pri_eff: [1, 100], prefix_eff: [0, 0], sec_eff: [],
+    }],
+    tvalue: 1797987230,
+  }), "policy.json");
+  assert.equal(parsed.error, undefined, parsed.error);
+  assert.equal(parsed.account?.savedAt, 1797987230);
+  assert.equal(parsed.account?.guild, "-惡魔卡普拉-");
 });
 
 check("一鍵配隊目標：攻擊 / 防禦 / 體力", () => {

@@ -6,7 +6,15 @@ export async function uploadSave(
   text: string,
   fileName: string,
   meta: { wizard?: string; wizardId?: number; guild?: string; monsters?: number; runes?: number },
-): Promise<{ ok: true; key: string; name: string; replaced: number }> {
+): Promise<{
+  ok: true;
+  key: string;
+  name: string;
+  replaced: number;
+  reviewStatus?: string;
+  warning?: string | null;
+  sourceTime?: number | null;
+}> {
   const body = new Blob([text], { type: "application/json" });
   const res = await fetch("/api/uploads", {
     method: "POST",
@@ -27,7 +35,18 @@ export async function uploadSave(
     key?: string;
     name?: string;
     replaced?: number;
+    reviewStatus?: string;
+    warning?: string | null;
+    sourceTime?: number | null;
   };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { ok: true, key: data.key ?? "", name: data.name ?? fileName, replaced: data.replaced ?? 0 };
+  return {
+    ok: true,
+    key: data.key ?? "",
+    name: data.name ?? fileName,
+    replaced: data.replaced ?? 0,
+    reviewStatus: data.reviewStatus,
+    warning: data.warning ?? null,
+    sourceTime: data.sourceTime ?? null,
+  };
 }

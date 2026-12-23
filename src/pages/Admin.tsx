@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, Loader2, RefreshCw, RotateCcw, Save, Search, ShieldCheck, Trash2, UserCheck, UserX } from "lucide-react";
+import { Download, Eye, Loader2, RefreshCw, RotateCcw, Save, Search, ShieldCheck, Trash2, UserCheck, UserX } from "lucide-react";
 import { fmt } from "../components/ui";
 import { useStore } from "../store";
 import { useAuth } from "../lib/auth";
 import { DEFAULT_MEMBER_FEATURES, MEMBER_FEATURE_CATALOG, normalizeMemberFeatures } from "../lib/features";
+import { REQUIRED_GUILD } from "../lib/uploadPolicy";
 
 interface AdminUser {
   id: number;
@@ -11,6 +12,7 @@ interface AdminUser {
   name: string | null;
   role: string;
   status: string;
+  bound_wizard_id: number | null;
   created_at: number;
   last_login_at: number | null;
   uploads: number;
@@ -27,6 +29,9 @@ interface AdminUpload {
   monster_count: number | null;
   rune_count: number | null;
   created_at: number;
+  source_time: number | null;
+  review_status: string | null;
+  review_note: string | null;
 }
 
 const when = (seconds: number | null) => (seconds ? new Date(seconds * 1000).toLocaleString("zh-TW") : "—");
@@ -136,7 +141,7 @@ export default function AdminPage() {
     );
   }
 
-  const patchUser = async (id: number, body: { status?: string; role?: string }) => {
+  const patchUser = async (id: number, body: { status?: string; role?: string; resetGameId?: boolean }) => {
     try {
       await adminFetch(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(body) });
       notify("已更新會員");
@@ -355,6 +360,7 @@ export default function AdminPage() {
                   <th>Email</th>
                   <th>名稱</th>
                   <th>角色</th>
+                  <th>綁定遊戲 ID</th>
                   <th>狀態</th>
                   <th className="num">存檔</th>
                   <th>註冊</th>
@@ -369,6 +375,27 @@ export default function AdminPage() {
                     <td className="dim">{u.name || "—"}</td>
                     <td>
                       <span className={`chip ${u.role === "admin" ? "gold" : "muted"}`}>{u.role === "admin" ? "管理員" : "會員"}</span>
+                    </td>
+                    <td>
+                      {u.bound_wizard_id ? (
+                        <div className="row" style={{ gap: 4 }}>
+                          <span className="mono">{u.bound_wizard_id}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost btn-icon"
+                            title="解除遊戲 ID 綁定（讓會員可以重新綁定自己的存檔）"
+                            onClick={() => {
+                              if (confirm(`要解除 ${u.email} 的遊戲 ID（${u.bound_wizard_id}）綁定嗎？`)) {
+                                void patchUser(u.id, { resetGameId: true });
+                              }
+                            }}
+                          >
+                            <RotateCcw size={12} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="dim tiny">未綁定</span>
+                      )}
                     </td>
                     <td>
                       <span className={`chip ${u.status === "active" ? "green" : "red"}`}>{u.status === "active" ? "正常" : "已停用"}</span>
@@ -399,7 +426,7 @@ export default function AdminPage() {
                   </tr>
                 ))}
                 {users.length === 0 && !loading && (
-                  <tr><td colSpan={8} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>沒有資料</td></tr>
+                  <tr><td colSpan={9} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>沒有資料</td></tr>
                 )}
               </tbody>
             </table>
@@ -412,11 +439,13 @@ export default function AdminPage() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>時間</th>
+                  <th>上傳時間</th>
                   <th>會員</th>
                   <th>玩家（遊戲 ID）</th>
                   <th>公會</th>
                   <th>存檔檔名</th>
+                  <th>存檔時間</th>
+                  <th>狀態</th>
                   <th className="num">大小</th>
                   <th className="num">魔靈</th>
                   <th className="num">符文</th>
@@ -433,11 +462,33 @@ export default function AdminPage() {
                     </td>
                     <td>{up.guild?.trim() || <span className="dim">—</span>}</td>
                     <td className="mono tiny dim" style={{ fontSize: 11.5 }}>{up.file_name}</td>
+                    <td className="tiny dim">{when(up.source_time)}</td>
+                    <td>
+                      {up.review_status === "wrong_guild" ? (
+                        <div>
+                          <span className="chip red">公會不符</span>
+                          <div className="tiny dim" style={{ marginTop: 2, maxWidth: 220 }}>
+                            {up.review_note || `只限公會 ${REQUIRED_GUILD}`}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="chip green">正常</span>
+                      )}
+                    </td>
                     <td className="num mono">{sizeText(up.size)}</td>
                     <td className="num mono">{up.monster_count ?? "—"}</td>
                     <td className="num mono">{up.rune_count ?? "—"}</td>
                     <td className="num">
                       <div className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
+                        <a
+                          className="btn btn-sm btn-ghost btn-icon"
+                          href={`/api/admin/uploads/${up.id}/download?inline=1`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="查看原始 JSON"
+                        >
+                          <Eye size={13} />
+                        </a>
                         <a
                           className="btn btn-sm btn-ghost btn-icon"
                           href={`/api/admin/uploads/${up.id}/download`}
@@ -458,7 +509,7 @@ export default function AdminPage() {
                   </tr>
                 ))}
                 {uploads.length === 0 && !loading && (
-                  <tr><td colSpan={9} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>還沒有上傳紀錄</td></tr>
+                  <tr><td colSpan={11} className="tiny dim" style={{ textAlign: "center", padding: 18 }}>還沒有上傳紀錄</td></tr>
                 )}
               </tbody>
             </table>

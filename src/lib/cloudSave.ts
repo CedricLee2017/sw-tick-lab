@@ -8,10 +8,16 @@ export interface CloudUpload {
   fileName: string;
   size: number;
   wizard: string;
+  guild: string;
   monsterCount: number;
   runeCount: number;
-  /** Unix 秒 */
+  /** Unix 秒（上傳時間） */
   createdAt: number;
+  /** JSON 檔本身的匯出時間（Unix 秒）；舊紀錄可能沒有 */
+  sourceTime: number | null;
+  /** 'ok' = 正常；'wrong_guild' = 公會不符（只限 -惡魔卡普拉-） */
+  reviewStatus: string;
+  reviewNote: string;
 }
 
 export interface LatestCloudSave {
@@ -55,9 +61,13 @@ export async function listMyUploads(limit = 10, offset = 0): Promise<CloudUpload
       file_name: string;
       size: number;
       wizard: string | null;
+      guild: string | null;
       monster_count: number | null;
       rune_count: number | null;
       created_at: number;
+      source_time: number | null;
+      review_status: string | null;
+      review_note: string | null;
     }[];
   };
 
@@ -66,9 +76,13 @@ export async function listMyUploads(limit = 10, offset = 0): Promise<CloudUpload
     fileName: row.file_name,
     size: row.size,
     wizard: row.wizard ?? "",
+    guild: row.guild ?? "",
     monsterCount: row.monster_count ?? 0,
     runeCount: row.rune_count ?? 0,
     createdAt: row.created_at,
+    sourceTime: row.source_time ?? null,
+    reviewStatus: row.review_status ?? "ok",
+    reviewNote: row.review_note ?? "",
   }));
 }
 

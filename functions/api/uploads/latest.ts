@@ -32,6 +32,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       `SELECT id, object_key, file_name, wizard, monster_count, rune_count, created_at
        FROM uploads
        WHERE user_id = ?1 AND deleted_at IS NULL AND object_key IS NOT NULL
+         AND COALESCE(review_status, 'ok') = 'ok'
        ORDER BY created_at DESC, id DESC
        LIMIT 1`,
     )

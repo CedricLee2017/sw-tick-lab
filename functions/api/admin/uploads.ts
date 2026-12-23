@@ -13,6 +13,9 @@ interface AdminUploadRow {
   monster_count: number | null;
   rune_count: number | null;
   created_at: number;
+  source_time: number | null;
+  review_status: string | null;
+  review_note: string | null;
   object_key: string | null;
 }
 
@@ -26,7 +29,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const [list, total, bytes, missingGuild] = await Promise.all([
     env.DB.prepare(
-      `SELECT up.id, up.user_id, u.email, up.file_name, up.size, up.wizard, up.guild, up.monster_count, up.rune_count, up.created_at, up.object_key
+      `SELECT up.id, up.user_id, u.email, up.file_name, up.size, up.wizard, up.guild, up.monster_count, up.rune_count, up.created_at, up.source_time, up.review_status, up.review_note, up.object_key
        FROM uploads up JOIN users u ON u.id = up.user_id
        WHERE up.deleted_at IS NULL
        ORDER BY up.created_at DESC

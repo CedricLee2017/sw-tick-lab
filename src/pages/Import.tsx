@@ -31,6 +31,7 @@ export default function ImportPage() {
   const [pasteText, setPasteText] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const [cloud, setCloud] = useState<CloudUpload[] | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState<number | null>(null);
@@ -102,6 +103,7 @@ export default function ImportPage() {
       if (!confirm(`要用「${label}」取代目前的存檔嗎？\n\n這會蓋掉目前這份存檔在本機的一鍵上符等修改。`)) return;
     }
     setCloudBusy(id);
+    setPolicyError(null);
     try {
       const save = await loadSave(id);
       const res = await importText(save.text, save.fileName);
@@ -119,9 +121,10 @@ export default function ImportPage() {
     }
   };
 
-  const load = async (text: string, name: string) => {
+  const load = async (text: string, name: string, opts: { demo?: boolean } = {}) => {
     setBusy(true);
-    const res = await importText(text, name);
+    setPolicyError(null);
+    const res = await importText(text, name, opts);
     setBusy(false);
     setWarnings(res.warnings ?? []);
     setError(res.ok ? null : (res.error ?? "匯入失敗"));
@@ -133,7 +136,7 @@ export default function ImportPage() {
     // 登入後自動把原始存檔備份到 R2（示範帳號、或備份尚未開通時略過）
     const acc = useStore.getState().account;
     const auth = useAuth.getState();
-    if (acc && auth.user && auth.config?.uploads && !name.startsWith("demo-account")) {
+    if (acc && !opts.demo && auth.user && auth.config?.uploads) {
       void uploadSave(text, name, {
         wizard: acc.wizard,
         wizardId: acc.wizardId,
@@ -142,10 +145,23 @@ export default function ImportPage() {
         runes: acc.runes.length,
       })
         .then((saved) => {
-          notify(saved.replaced > 0 ? "已自動備份存檔，並取代同一個遊戲 ID 的舊備份" : "已自動備份存檔");
+          if (saved.warning) {
+            const message = `已記錄這份存檔：${saved.warning}`;
+            setWarnings((prev) =>
+              prev.some((w) => w.startsWith("只限公會")) ? prev : [...prev, saved.warning!],
+            );
+            notify(message, "err");
+          } else {
+            notify(saved.replaced > 0 ? "已自動備份存檔，並取代同一個遊戲 ID 的舊備份" : "已自動備份存檔");
+          }
+          void useAuth.getState().refreshUser();
           void refreshCloud();
         })
-        .catch((err) => notify(`存檔備份失敗：${err instanceof Error ? err.message : "未知錯誤"}`, "err"));
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : "未知錯誤";
+          setPolicyError(message);
+          notify(`存檔未上傳：${message}`, "err");
+        });
     }
   };
 
@@ -197,7 +213,7 @@ export default function ImportPage() {
     try {
       const res = await fetch(`${import.meta.env.BASE_URL}demo-account.json`);
       if (!res.ok) throw new Error();
-      await load(await res.text(), "demo-account.json");
+      await load(await res.text(), "demo-account.json", { demo: true });
       notify("已載入示範帳號，可開始試算");
     } catch {
       notify("找不到示範資料，請先執行 npm run demo", "err");
@@ -399,8 +415,14 @@ export default function ImportPage() {
                           {i === 0 && <span className="chip gold">最新</span>}
                         </div>
                         <div className="tiny dim" style={{ marginTop: 3 }}>
-                          {u.wizard || "未知召喚師"} · {formatCloudTime(u.createdAt)} · {u.monsterCount} 魔靈 / {u.runeCount} 符文 · {fileSize(u.size)}
+                          {u.wizard || "未知召喚師"}
+                          {u.guild ? ` · 公會 ${u.guild}` : ""} · {formatCloudTime(u.createdAt)} · {u.monsterCount} 魔靈 / {u.runeCount} 符文 · {fileSize(u.size)}
                         </div>
+                        {u.reviewStatus === "wrong_guild" && (
+                          <div className="tiny" style={{ color: "var(--red)", marginTop: 3 }}>
+                            只限公會 -惡魔卡普拉-：{u.reviewNote || "這個存檔的公會不符"}（已記錄給管理員查看）
+                          </div>
+                        )}
                       </div>
                       <div className="row" style={{ gap: 6 }}>
                         <button
@@ -449,8 +471,15 @@ export default function ImportPage() {
 
       {error && (
         <div className="alert err" style={{ marginTop: 14 }}>
-          <div style={{ fontWeight: 700 }}>匯入失敗</div>
+          <div style={{ fontWeight: 700 }}>無法匯入</div>
           <div className="tiny" style={{ marginTop: 4 }}>{error}</div>
+        </div>
+      )}
+
+      {policyError && (
+        <div className="alert err" style={{ marginTop: 14 }}>
+          <div style={{ fontWeight: 700 }}>存檔限制</div>
+          <div className="tiny" style={{ marginTop: 4 }}>{policyError}</div>
         </div>
       )}
 

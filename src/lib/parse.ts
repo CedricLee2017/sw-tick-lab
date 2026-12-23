@@ -590,6 +590,25 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
   const guild = String(
     body.guild?.guild_info?.name || body.guild_info?.name || body.dimension_arena_user_info?.guild_name || body.guild_name || "",
   ).trim();
+  // 存檔的匯出時間（Unix 秒）：SWEX / SWOP 的 tvalue / tvaluelocal，退回 wizard_last_login 或 exportedAt
+  const savedAt = (() => {
+    const tv = num(body.tvalue) || num(body.tvaluelocal);
+    if (tv > 0) return tv > 1e12 ? Math.floor(tv / 1000) : Math.floor(tv);
+    const login = body.wizard_info?.wizard_last_login ?? body.wizard_last_login;
+    if (typeof login === "string" && login.trim()) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(login.trim());
+      if (m) {
+        const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] ?? "00"}+08:00`);
+        if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+      }
+    }
+    const exported = body.exportedAt ?? body.generatedAt;
+    if (typeof exported === "string") {
+      const ms = Date.parse(exported);
+      if (Number.isFinite(ms)) return Math.floor(ms / 1000);
+    }
+    return undefined;
+  })();
   // 公會目前成員名單（guild.guild_members）也會跟著帳號存檔更新，供公會頁自動同步名單
   const guildMemberMap = new Map<number, AccountGuildMember>();
   const guildInfo = body.guild?.guild_info ?? body.guild_info ?? {};
@@ -750,6 +769,7 @@ export function parseAccountJSON(text: string, fileName = "account.json"): Parse
       wizard: String(wizard ?? ""),
       wizardId,
       guild: guild || undefined,
+      ...(savedAt ? { savedAt } : {}),
       ...(guildMembers.length > 0 ? { guildMembers } : {}),
       units,
       runes,

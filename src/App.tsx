@@ -146,6 +146,8 @@ export default function App() {
         const res = await importText(save.text, save.fileName);
         if (res.ok) {
           notify(`已自動載入雲端存檔：${save.fileName}（${formatCloudTime(save.createdAt)}）`);
+        } else {
+          notify(res.error ?? "雲端存檔無法載入", "err");
         }
       } catch (err) {
         console.warn("雲端存檔還原失敗", err);

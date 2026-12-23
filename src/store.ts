@@ -5,6 +5,7 @@ import monstersJson from "./data/monsters.json";
 import { MONSTER_ZH_BY_ID } from "./lib/monsterNames";
 import { PARSE_VERSION, parseAccountJSON } from "./lib/parse";
 import { defaultBonus, normalizeEfficiencyWeights, runeEfficiency, setActiveEfficiencyWeights, SWOP_EFFICIENCY_WEIGHTS, type RuneEffWeights } from "./lib/stats";
+import { REQUIRED_GUILD, checkSaveFreshness, guildAllowed } from "./lib/uploadPolicy";
 import { useAuth } from "./lib/auth";
 import { mergeLibrary, pullLibrary, pushLibrary } from "./lib/librarySync";
 import { DEFAULT_RUNE_TAGS } from "./lib/runeTags";
@@ -328,7 +329,7 @@ interface Store {
   deckFavs: DeckFav[];
   toasts: Toast[];
   hydrate: () => Promise<void>;
-  importText: (text: string, fileName: string) => Promise<{ ok: boolean; error?: string; warnings: string[] }>;
+  importText: (text: string, fileName: string, opts?: { demo?: boolean }) => Promise<{ ok: boolean; error?: string; warnings: string[] }>;
   /** 切換到另一份已儲存的存檔 */
   switchSave: (id: string) => Promise<boolean>;
   /** 刪除一份已儲存的存檔；刪除目前這份時會自動載入下一份 */
@@ -519,11 +520,35 @@ export const useStore = create<Store>((setState, getState) => ({
     }
   },
 
-  importText: async (text, fileName) => {
+  importText: async (text, fileName, opts) => {
     const parsed = parseAccountJSON(text, fileName);
     const { error, warnings } = parsed;
     if (!parsed.account) return { ok: false, error, warnings };
     let account = parsed.account;
+    const auth = useAuth.getState();
+    const isAdmin = !!auth.user?.isAdmin;
+    if (!opts?.demo && !isAdmin) {
+      // 公會不符：顯示提醒，但仍允許載入；上傳時會記錄給管理員查看
+      if (!guildAllowed(account.guild)) {
+        warnings.push(
+          `只限公會 ${REQUIRED_GUILD}：這個存檔的公會是「${account.guild || "未知"}」。檔案仍會上傳並記錄，管理員可以查看與下載。`,
+        );
+      }
+      // JSON 檔必須在 14 天內才有效（太舊直接顯示 error、不載入也不上傳）
+      const fresh = checkSaveFreshness(account.savedAt);
+      if (!fresh.ok) {
+        return { ok: false, error: fresh.message ?? "JSON 檔太舊，請重新匯出。", warnings };
+      }
+      // 會員已綁定遊戲 ID 後，只能上傳自己的存檔
+      const bound = auth.user?.boundWizardId ?? null;
+      if (bound != null && Number(account.wizardId) !== Number(bound)) {
+        return {
+          ok: false,
+          error: `這份存檔的遊戲 ID（${account.wizardId ?? "未知"}）不是你的帳號（${bound}）；會員只能上傳自己的 JSON 檔。`,
+          warnings,
+        };
+      }
+    }
     const state = getState();
     // 以遊戲 ID（wizard_id）視為同一份存檔：同一個帳號重新上傳會更新原本那筆，
     // 不同帳號就算檔名相同也會各自保留。舊存檔沒有 ID 時才用檔名比對。

@@ -183,7 +183,7 @@ npm run dev        # http://localhost:5173
 npm run typecheck  # TypeScript 檢查
 npm run build      # 產出 dist/
 npm run preview    # 預覽 production build
-npm test           # Tick、配符、符文限制、技能傷害、神器、追傷、預設隊／防守隊、Speed Tick、接速、RTA、一鍵配隊、據點戰、精煉／精魔素材、圖鑑技能／隊長技與會員功能開放測試（223 項）
+npm test           # Tick、配符、符文限制、技能傷害、神器、追傷、預設隊／防守隊、Speed Tick、接速、RTA、一鍵配隊、據點戰、精煉／精魔素材、圖鑑技能／隊長技、會員功能開放與存檔上傳限制測試（224 項）
 ```
 
 其他指令：
@@ -271,6 +271,11 @@ npx wrangler d1 execute sw-tick-lab-db --remote --command "UPDATE settings SET v
   - **會員**：會員列表、搜尋、停用／啟用、設為管理員／取消管理員（角色只有「會員」與「管理員」兩種）。
   - **上傳紀錄**：顯示玩家遊戲 ID（`wizard_info` 的暱稱，沒有暱稱時用 `wizard_id`）、**公會名稱**（`guild.guild_info.name`，沒有公會時退回 `dimension_arena_user_info.guild_name`）、原始檔名、下載原始 JSON、刪除（同步刪 R2）、容量統計。改版前上傳的舊紀錄沒有公會名稱，可按上傳紀錄右上角的「補抓公會名稱」分批讀取 R2 原始 JSON 補齊（每次最多 10 筆）。
   - **功能開放**：勾選一般會員（非管理員）可以使用的頁面，儲存後寫入 D1 `settings` 表的 `member_features`（JSON 陣列），並即時更新前端選單；管理員一律可使用全部頁面，「匯入」與「設定」是永遠開放的核心頁面，不在此清單。
+  - **上傳紀錄**：新增「存檔時間」（JSON 本身的匯出時間）與「狀態」欄；公會不符的存檔會標示「公會不符」與原因，管理員可用眼睛圖示直接查看原始 JSON、或用下載圖示下載（`/api/admin/uploads/:id/download`，加 `?inline=1` 為瀏覽器直接查看）。
+- **存檔上傳限制**（會員，管理員不受限制）：
+  - **只能上傳自己的 JSON**：會員第一次成功上傳（公會正確、在 14 天內）時，系統會把會員帳號綁定到存檔的遊戲 ID（`wizard_id`，存於 `users.bound_wizard_id`）；之後只能上傳同一個 `wizard_id` 的存檔，其他會員也不能綁定已被使用的遊戲 ID。管理員可在後台「會員」分頁看到綁定遊戲 ID，必要時按按鈕解除綁定。
+  - **只限公會 `-惡魔卡普拉-`**：會員的存檔公會不符時，前端會顯示提醒（注明只限 `-惡魔卡普拉-`）但仍會上傳並記錄（`uploads.review_status = 'wrong_guild'`、`review_note` 說明原因）；這類存檔不會取代原本有效的備份，也不會成為自動還原的最新存檔。管理員可在後台上傳紀錄查看與下載。
+  - **14 天內才有效**：以 JSON 內容的匯出時間（`tvalue` / `tvaluelocal`，沒有時退回 `wizard_last_login` 或 `exportedAt`）判斷；超過 14 天（或無法判斷時間）會顯示 error，前端與後端都會拒絕載入／上傳，請重新用 SWEX 匯出。上傳紀錄會保存 `source_time`（JSON 匯出時間）。
 - **角色與頁面開放**：角色只有「會員（user）」與「管理員（admin）」。只有管理員能進入「後台」與 `/api/admin/*`；會員能看到的頁面由後台「功能開放」決定，未開放的頁面會從選單隱藏，直接輸入網址也會導回匯入頁。**預設開放**：總覽、魔靈圖鑑、Speed Tick、接速計算、配符、一鍵配隊、儲存庫、預設隊、魔靈召喚記錄（其餘頁面預設關閉，可在後台開關）。舊的 `users.tier` 欄位保留在資料表但不再生效。
 - **資料隔離**：每位會員的存檔各自存在 R2 的 `saves/u{會員ID}/…`，D1 查詢、下載、刪除都帶 `user_id` 條件；會員只能看到自己的雲端存檔與儲存庫。只有 `role = admin` 的帳號能透過 `/api/admin/uploads` 與 `/api/admin/uploads/:id/download` 列出、下載或刪除其他人的原始 JSON。
 - **環境變數**：`SESSION_SECRET`（Pages secret）、`ADMIN_EMAILS`（`wrangler.toml`）。
@@ -282,6 +287,7 @@ npm run dev:api   # http://localhost:8788（已建置的版本；R2 會用本機
 ```
 
 > 既有環境可執行 `npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-009-member-features.sql` 先寫入預設的會員功能開放清單（未執行也會由程式使用同一份預設值，後台第一次儲存時會自動建立）。
+> 上傳限制欄位（`users.bound_wizard_id`、`uploads.source_time` / `review_status` / `review_note`）需執行 `npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-010-upload-policy.sql`（正式環境已套用）。
 
 > 本機同時要 HMR 時：開一個終端機跑 `npm run dev:api`，另一個跑 `npm run dev`（Vite 會把 `/api` 代理到 8788）。
 
