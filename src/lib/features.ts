@@ -15,7 +15,6 @@ export const BASIC_FEATURES = [
   "import",
   "overview",
   "bestiary",
-  "monsters",
   "runes",
   "artifacts",
   "settings",

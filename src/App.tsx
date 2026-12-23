@@ -8,7 +8,6 @@ import { Modal } from "./components/ui";
 import LoginPage, { LoginForm } from "./pages/Login";
 import ImportPage from "./pages/Import";
 import OverviewPage from "./pages/Overview";
-import MonstersPage from "./pages/Monsters";
 import BestiaryPage from "./pages/Bestiary";
 import SummonLogPage from "./pages/SummonLog";
 import RtaPage from "./pages/Rta";
@@ -37,7 +36,7 @@ import { InstallAppButton } from "./components/InstallApp";
 import { formatCloudTime, loadLatestSave } from "./lib/cloudSave";
 import { canUseFeature } from "./lib/features";
 
-type RouteKey = "import" | "overview" | "bestiary" | "monsters" | "summonlog" | "speedtick" | "follow-speed" | "siege" | "worldboss" | "worldboss-advice" | "rta" | "optimizer" | "team-opt" | "artifact-ad" | "damage-compare" | "builds" | "decks" | "runes" | "enchant" | "artifacts" | "artifact-reduction" | "guild" | "admin" | "settings";
+type RouteKey = "import" | "overview" | "bestiary" | "summonlog" | "speedtick" | "follow-speed" | "siege" | "worldboss" | "worldboss-advice" | "rta" | "optimizer" | "team-opt" | "artifact-ad" | "damage-compare" | "builds" | "decks" | "runes" | "enchant" | "artifacts" | "artifact-reduction" | "guild" | "admin" | "settings";
 
 const ROUTES: { key: RouteKey; label: string; icon: ReactNode; title: string; sub: string }[] = [
   { key: "import", label: "匯入", icon: <Upload size={17} />, title: "匯入存檔", sub: "上傳 SWEX / SWOP 匯出的 JSON" },
@@ -54,7 +53,6 @@ const ROUTES: { key: RouteKey; label: string; icon: ReactNode; title: string; su
   { key: "damage-compare", label: "傷害比較", icon: <ArrowLeftRight size={17} />, title: "傷害比較", sub: "比較兩套配裝在同一技能與神器追傷下的傷害" },
   { key: "builds", label: "儲存庫", icon: <Bookmark size={17} />, title: "儲存庫", sub: "預設隊與配裝收藏，隨時查看或帶回配符" },
   { key: "decks", label: "預設隊", icon: <Layers size={17} />, title: "預設隊", sub: "遊戲內 deck_list：所有已儲存的隊伍與配置" },
-  { key: "monsters", label: "我的魔靈", icon: <Users size={17} />, title: "我的魔靈", sub: "你的魔靈盒與目前配裝" },
   { key: "summonlog", label: "魔靈召喚記錄", icon: <ScrollText size={17} />, title: "魔靈召喚記錄", sub: "原4 / 原5 魔靈的取得時間軸" },
   { key: "runes", label: "符文", icon: <Gem size={17} />, title: "符文倉庫", sub: "效率、套裝與裝備狀態" },
   { key: "enchant", label: "精煉／精魔建議", icon: <FlaskConical size={17} />, title: "精煉／精魔建議", sub: "精煉與精魔一次看完：找出能達到 12+9 / 11+7、或符合自行分類的符文" },
@@ -94,7 +92,6 @@ const PAGE_COMPONENTS: Record<RouteKey, ComponentType> = {
   "damage-compare": DamageComparePage,
   builds: BuildsPage,
   decks: DecksPage,
-  monsters: MonstersPage,
   summonlog: SummonLogPage,
   runes: RunesPage,
   enchant: EnchantPage,

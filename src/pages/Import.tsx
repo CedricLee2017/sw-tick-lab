@@ -504,7 +504,6 @@ export default function ImportPage() {
               <div className="row wrap" style={{ marginTop: 16, gap: 8 }}>
                 <a className="btn btn-primary" href="#/optimizer"><Wand2 size={15} /> 開始配符</a>
                 <a className="btn" href="#/speedtick"><Timer size={15} /> Speed Tick 計算器</a>
-                <a className="btn btn-ghost" href="#/monsters"><BookOpen size={15} /> 查看魔靈</a>
                 <span className="dim tiny" style={{ marginLeft: "auto" }}>
                   {fastest ? `目前最快：${unitLabel(fastest.unit)} ${fastest.stats.panelSpd ?? fastest.stats.spd} 面板速（Tick ${fastest.stats.tick}）` : "尚無配符資料"}
                 </span>
