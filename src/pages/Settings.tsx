@@ -282,7 +282,6 @@ export default function SettingsPage() {
                 <div className="kv"><span className="k">建築 + 隊長 + 強化</span><span className="v mono">+{Math.ceil((baseSpd * totalPct) / 100)}</span></div>
                 <div className="kv"><span className="k">符文需要</span><span className="v mono gold">{runeNeed} 速</span></div>
               </div>
-              <div className="tiny dim">點「速度實驗室」可以用同一組設定模擬出手順序。</div>
             </div>
           </div>
         </div>

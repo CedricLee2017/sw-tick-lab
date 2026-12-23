@@ -361,7 +361,7 @@ export default function OptimizerPage() {
     setPlanIdx(-1);
   }, [monsterId]);
 
-  // 從速度實驗室 / 儲存庫 / 魔靈頁帶入（配符頁可能已經開啟，所以事件也要監聽）
+  // 從儲存庫 / 魔靈頁帶入（配符頁可能已經開啟，所以事件也要監聽）
   useEffect(() => {
     const applyDraft = () => {
       const d = takeOptimizerDraft();

@@ -11,17 +11,14 @@ import OverviewPage from "./pages/Overview";
 import MonstersPage from "./pages/Monsters";
 import BestiaryPage from "./pages/Bestiary";
 import SummonLogPage from "./pages/SummonLog";
-import SpeedPage from "./pages/SpeedLab";
 import RtaPage from "./pages/Rta";
 import BuildsPage from "./pages/Builds";
-import ArtifactOptimizerPage from "./pages/ArtifactOptimizer";
 import AdCalculatorPage from "./pages/AdCalculator";
 import DamageComparePage from "./pages/DamageCompare";
 import DecksPage from "./pages/Decks";
 import SpeedTickPage from "./pages/SpeedTick";
 import FollowSpeedPage from "./pages/FollowSpeed";
 import SiegeSimulatorPage from "./pages/SiegeSimulator";
-import SiegeAdvicePage from "./pages/SiegeAdvice";
 import WorldBossPage from "./pages/WorldBoss";
 import WorldBossAdvicePage from "./pages/WorldBossAdvice";
 import OptimizerPage from "./pages/Optimizer";
@@ -41,22 +38,19 @@ import { InstallAppButton } from "./components/InstallApp";
 import { formatCloudTime, loadLatestSave } from "./lib/cloudSave";
 import { canUseFeature } from "./lib/features";
 
-type RouteKey = "import" | "overview" | "bestiary" | "monsters" | "summonlog" | "speed" | "speedtick" | "follow-speed" | "siege" | "siege-advice" | "worldboss" | "worldboss-advice" | "rta" | "optimizer" | "team-opt" | "artifact-opt" | "artifact-ad" | "damage-compare" | "builds" | "decks" | "runes" | "standing" | "enchant" | "artifacts" | "artifact-reduction" | "guild" | "admin" | "settings";
+type RouteKey = "import" | "overview" | "bestiary" | "monsters" | "summonlog" | "speedtick" | "follow-speed" | "siege" | "worldboss" | "worldboss-advice" | "rta" | "optimizer" | "team-opt" | "artifact-ad" | "damage-compare" | "builds" | "decks" | "runes" | "standing" | "enchant" | "artifacts" | "artifact-reduction" | "guild" | "admin" | "settings";
 
 const ROUTES: { key: RouteKey; label: string; icon: ReactNode; title: string; sub: string }[] = [
   { key: "import", label: "匯入", icon: <Upload size={17} />, title: "匯入存檔", sub: "上傳 SWEX / SWOP 匯出的 JSON" },
   { key: "overview", label: "總覽", icon: <LayoutDashboard size={17} />, title: "帳號總覽", sub: "魔靈、符文與速度分佈" },
   { key: "bestiary", label: "魔靈圖鑑", icon: <BookOpen size={17} />, title: "魔靈圖鑑", sub: "全魔靈技能、屬性與效果篩選" },
-  { key: "speed", label: "速度實驗室", icon: <Gauge size={17} />, title: "速度實驗室", sub: "Tick 反推、速度門檻與出手順序" },
   { key: "speedtick", label: "Speed Tick", icon: <Timer size={17} />, title: "Speed Tick 計算器", sub: "攻擊條、速度、出手順序與 Tick 門檻" },
   { key: "follow-speed", label: "接速計算", icon: <Gauge size={17} />, title: "接速最低速度", sub: "選魔靈、輸入額外速度，直接算每隻的接速需求" },
   { key: "siege", label: "據點戰模擬", icon: <Castle size={17} />, title: "據點戰錦標賽模擬器", sub: "佔領塔、連線得分與 20,000 分勝利時間" },
-  { key: "siege-advice", label: "據點進攻建議", icon: <Target size={17} />, title: "據點進攻建議", sub: "以 SWGT 對戰記錄分析進攻隊與防守核心" },
   { key: "worldboss-advice", label: "世界王建議", icon: <Crown size={17} />, title: "世界王建議", sub: "60 隻水系魔靈挑選、2+2+2 配符與神器" },
   { key: "rta", label: "RTA", icon: <Swords size={17} />, title: "RTA 世界競技場", sub: "最愛魔靈的 RTA 獨立配裝與速度排行" },
   { key: "optimizer", label: "配符", icon: <Wand2 size={17} />, title: "一鍵配符", sub: "以 Tick 為條件的符文最佳化" },
   { key: "team-opt", label: "一鍵配隊", icon: <Zap size={17} />, title: "配置預設隊", sub: "最多 3 隊、15 隻魔靈一次配好，符文不重複" },
-  { key: "artifact-opt", label: "配神器", icon: <Sparkles size={17} />, title: "配神器", sub: "使用目前魔靈的裝備符文，直接最佳化神器" },
   { key: "artifact-ad", label: "神器追傷", icon: <Calculator size={17} />, title: "神器追傷計算器", sub: "依三圍與段數計算神器追加傷害" },
   { key: "damage-compare", label: "傷害比較", icon: <ArrowLeftRight size={17} />, title: "傷害比較", sub: "比較兩套配裝在同一技能與神器追傷下的傷害" },
   { key: "builds", label: "儲存庫", icon: <Bookmark size={17} />, title: "儲存庫", sub: "預設隊與配裝收藏，隨時查看或帶回配符" },
@@ -90,17 +84,14 @@ const PAGE_COMPONENTS: Record<RouteKey, ComponentType> = {
   import: ImportPage,
   overview: OverviewPage,
   bestiary: BestiaryPage,
-  speed: SpeedPage,
   speedtick: SpeedTickPage,
   "follow-speed": FollowSpeedPage,
   siege: SiegeSimulatorPage,
-  "siege-advice": SiegeAdvicePage,
   worldboss: WorldBossPage,
   "worldboss-advice": WorldBossAdvicePage,
   rta: RtaPage,
   optimizer: OptimizerPage,
   "team-opt": TeamOptimizerPage,
-  "artifact-opt": ArtifactOptimizerPage,
   "artifact-ad": AdCalculatorPage,
   "damage-compare": DamageComparePage,
   builds: BuildsPage,
@@ -252,7 +243,7 @@ export default function App() {
   }, [moreOpen]);
 
   useEffect(() => {
-    if (ready && !account && route !== "import" && route !== "settings" && route !== "speedtick" && route !== "follow-speed" && route !== "siege" && route !== "siege-advice" && route !== "worldboss" && route !== "worldboss-advice" && route !== "admin" && route !== "bestiary") {
+    if (ready && !account && route !== "import" && route !== "settings" && route !== "speedtick" && route !== "follow-speed" && route !== "siege" && route !== "worldboss" && route !== "worldboss-advice" && route !== "admin" && route !== "bestiary") {
       window.location.hash = "#/import";
     }
   }, [ready, account, route]);

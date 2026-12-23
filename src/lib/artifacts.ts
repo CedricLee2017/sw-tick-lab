@@ -119,7 +119,7 @@ export function artifactSubValue(art: Artifact, effect: number): number {
 /**
  * 神器分數用的單條效果上限。
  * 大部分與 ARTIFACT_EFFECT_MAX 相同，但這幾條的實際上限不同，
- * 分開一張表避免影響配神器 / Focus 的既有數值。
+ * 分開一張表避免影響 Focus 的既有數值。
  */
 const ARTIFACT_SCORE_MAX: Record<number, number> = {
   ...ARTIFACT_EFFECT_MAX,

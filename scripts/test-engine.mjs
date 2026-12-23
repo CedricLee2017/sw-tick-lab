@@ -44,7 +44,7 @@ const {
   filterEnchantByStock, filterEnchantScoreByStock, ENCHANT_MAIN_STATS,
   defaultBonus, finalizeStats, statsForRunes, buildsOf, ehpWithSkills, effectiveSetCounts,
   artifactFlat, artifactMainText, artifactSubText, artifactDamageBonus, artifactKindText, artifactTypeText,
-  artifactAdditionalDamage, artifactEligible, runStage2, artifactFocusFit, artifactAutoLabels, artifactSpeedBuffPct, artifactScore,
+  artifactAdditionalDamage, artifactEligible, artifactAutoLabels, artifactSpeedBuffPct, artifactScore,
   buildRankIndex, artifactPoolKey, artifactReductionSum,
   rtaStats, rtaView,
   calculateAd, artifactAdEffects, artifactAdResult, addAdEffects,
@@ -64,8 +64,6 @@ const {
   setTowerSwords, otherSiegeGuild, siegeSwordOwner,
   EMPTY_SKILL_FILTER, matchesSkill, buildBestiary, effectGroups,
   EMPTY_LEADER_FILTER, matchesLeader, isLeaderFilterActive,
-  analyzeSiegeBattles, recommendSiegeCounters, recommendSiegeDefenses, siegeDefenseVariants,
-  normalizeSiegeDataset, mergeSiegeDatasets, siegeSeasonShort, siegeTeamKey, siegeOverlap, siegeWinRate,
   buildSiegeMatches, normalizeMatchSummary, siegeMatchKey, siegeGuildKey, mergeSiegeBattles, siegeMatchLive,
   normalizeSiegeBattle, siegeWinOf, siegeFilterBattles, siegeMemberOf, siegeMemberOptions, siegeMonsterIds,
   siegeRankLabel,
@@ -80,8 +78,6 @@ const {
 
 /** 技能資料（判斷提條技能用） */
 const SKILLS = JSON.parse(await fs.readFile(path.join(ROOT, "public/data/skills.json"), "utf8"));
-/** Nosna44 的 SWGT 據點戰紀錄 */
-const SIEGE_BATTLES = JSON.parse(await fs.readFile(path.join(ROOT, "public/data/siege-battles-nosna44.json"), "utf8"));
 
 let passed = 0;
 function check(name, fn) {
@@ -1327,67 +1323,6 @@ check("追傷：不吃暴擊與防禦減傷，但會加在每段", () => {
   // 暴擊模式也不會放大追傷
   const crit = computeSkillDamage(dmgStats, mkSkill(), { ...dmgBase, crit: "crit" }, [art]);
   assert.equal(crit.adPerHit, 282);
-});
-
-check("神器 Focus：Min/Max 與契合度", () => {
-  const art = {
-    id: 1, type: 1, attr: 3, style: 0, occupied: 0, main: { t: 100, v: 1500 },
-    subs: [{ t: 219, v: 10 }, { t: 402, v: 20 }], level: 15, rank: 5, stars: 5, locked: false,
-  };
-  assert.equal(artifactFocusFit(art, [{ effect: 219, min: 5, max: 20, weight: 10 }]), 50);
-  assert.equal(artifactFocusFit(art, [{ effect: 219, min: 15, max: 20, weight: 10 }]), null);
-  assert.equal(artifactFocusFit(art, [{ effect: 402, min: 0, max: 30, weight: 10 }]), 66.66666666666666);
-  assert.equal(artifactFocusFit(art, []), 0);
-});
-
-check("第二階段：主屬性 / Focus 篩選、10 件神器、25 對", () => {
-  const monster = MONSTERS.find((m) => m.id === 13413);
-  const base = baseStats(monster, 6, 40);
-  const runes = [1, 2, 3, 4, 5, 6]
-    .map((slot) => account.runes.find((r) => r.slot === slot))
-    .filter(Boolean);
-  const build = { runes, stats: statsForRunes(base, runes, defaultBonus(), false, true), score: 0, eff: 0, sets: {} };
-  const mkArt = (id, type, attr, style, main, subs) => ({
-    id, type, attr, style, occupied: 0, main: { t: main, v: main === 100 ? 1500 : 100 },
-    subs, level: 15, rank: 5, stars: 5, locked: false,
-  });
-  const arts = [];
-  const vals = [5, 8, 12, 16, 20];
-  for (let i = 0; i < 5; i++) {
-    arts.push(mkArt(1000 + i, 1, 3, 0, 101, [{ t: 219, v: vals[i] }, { t: 218, v: 0.3 }]));
-  }
-  arts.push(mkArt(1005, 1, 3, 0, 102, [{ t: 402, v: 10 }]));
-  for (let i = 0; i < 6; i++) {
-    arts.push(mkArt(2000 + i, 2, 0, 1, [100, 101, 102][i % 3], i < 5 ? [{ t: 218, v: 0.5 }, { t: 219, v: 4 }] : [{ t: 400, v: 12 }]));
-  }
-  // 不適用：水屬性神器、防禦型神器
-  arts.push(mkArt(3001, 1, 1, 0, 101, [{ t: 219, v: 20 }]));
-  arts.push(mkArt(3002, 2, 0, 2, 100, [{ t: 218, v: 1 }]));
-  const s3 = skillsForMonster(skillData, 13413).find((s) => s.slot === 3);
-  const opts = {
-    base, builds: [build], bonus: defaultBonus(), rta: false, monster, artifacts: arts,
-    skill: s3, main1: 101, main2: 0,
-    focus1: [{ effect: 219, min: 5, max: 20, weight: 10 }], focus2: [],
-    dmgOpts: { ...dmgBase, useArtifacts: true, enemyEl: 0 }, perType: 5,
-  };
-  const out = runStage2(opts);
-  assert.equal(out.type1.length, 5);
-  assert.equal(out.type2.length, 5);
-  assert.equal(out.candidates.length, 10);
-  assert.equal(out.pairs.length, 25);
-  assert.ok(out.type1.every((a) => a.main.t === 101), "主屬性 filter 應只留攻擊");
-  assert.equal(out.type1[0].id, 1004, "Focus 契合度最高的神器排第一");
-  assert.ok(!out.candidates.some((a) => a.id === 3001 || a.id === 3002), "不適用神器不可入選");
-  assert.ok(out.pairs[0].score >= out.pairs[1].score);
-  assert.equal(out.pairs[0].artifacts.length, 2);
-  assert.ok(out.pairs[0].build);
-  assert.ok(out.pairs[0].base > 0);
-  assert.ok(out.pairs[0].focus[0] > 0);
-
-  // Min/Max 太嚴 → 沒有候選
-  const none = runStage2({ ...opts, focus1: [{ effect: 219, min: 99, max: 200, weight: 10 }] });
-  assert.equal(none.type1.length, 0);
-  assert.ok(none.warnings.some((w) => w.includes("Focus")));
 });
 
 check("RTA：獨立符文 / 神器、最愛魔靈與速度隊長", () => {
@@ -3319,128 +3254,11 @@ check("圖鑑：隊長技資料（Lushen / 競技場速度隊長）", () => {
   assert.ok(speedArena.length > 10, `競技場速度隊長應超過 10 隻，實際 ${speedArena.length}`);
 });
 
-check("據點進攻：Nosna44 近 10 季 2324 場、2264 勝、勝率 97.4%", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  assert.equal(data.battles.length, 2324);
-  assert.equal(analysis.overall.wins, 2264);
-  assert.equal(analysis.overall.losses, 60);
-  assert.equal(analysis.overall.wr, 97.4);
-  assert.equal(analysis.counterTeams.length, 418);
-  assert.equal(analysis.defenseTeams.length, 979);
-  assert.equal(analysis.losses.length, 60);
-  assert.equal(analysis.seasons.length, 10);
-  assert.equal(analysis.seasons[0].season, "S13");
-  assert.equal(analysis.seasons[9].season, "S22");
-});
-
-check("據點進攻：推薦進攻隊（Sylvia / Daphnis / Wind Qilin Slasher）", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  const key = siegeTeamKey([20115, 21112, 32913]);
-  const advice = recommendSiegeCounters(data, analysis, key);
-  assert.ok(advice.defense, "應找到防守隊");
-  assert.equal(advice.defense.battles, 16);
-  assert.equal(advice.defense.wins, 15);
-  assert.equal(advice.exactPairs.length, 4);
-  const top = advice.recommendations[0];
-  assert.ok(top, "應有推薦進攻隊");
-  const names = top.team.map((id) => data.monsters[String(id)]?.name).sort().join(" / ");
-  assert.equal(names, "Bellenus / Eladriel / Moogwang");
-  assert.equal(top.battles, 8);
-  assert.equal(top.wins, 8);
-  assert.equal(top.wr, 100);
-  assert.equal(top.source, "exact");
-});
-
-check("據點防守：Eshir + Fiona 為十季最強核心", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  const advice = recommendSiegeDefenses(analysis);
-  assert.equal(advice.losingBattles.length, 60);
-  const top = advice.corePairs[0];
-  assert.deepEqual([...top.ids].sort((a, b) => a - b), [14034, 29715]);
-  assert.equal(top.battles, 119);
-  assert.equal(top.losses, 4);
-  assert.equal(top.wr, 96.6);
-
-  const variants = siegeDefenseVariants(data, top.ids);
-  const vritra = variants.find((v) => v.monsterId === 28515);
-  assert.ok(vritra);
-  assert.equal(vritra.battles, 34);
-  assert.equal(vritra.wins, 31);
-  const emily = variants.find((v) => v.monsterId !== 28515 && v.wr === 91.7);
-  assert.ok(emily);
-  assert.equal(emily.battles, 12);
-});
-
-check("據點進攻：無效資料會回報錯誤", () => {
-  assert.throws(() => normalizeSiegeDataset({ battles: [] }), /找不到對戰紀錄/);
-  assert.equal(siegeOverlap([1, 2, 3], [2, 3, 4]), 2);
-  assert.equal(siegeWinRate(224, 227), 98.7);
-});
-
-check("據點進攻：十季賽季統計與賽季標記", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  assert.equal(analysis.seasons.length, 10);
-  const s20 = analysis.seasons.find((s) => s.season === "S20");
-  const s18 = analysis.seasons.find((s) => s.season === "S18");
-  assert.ok(s20 && s18);
-  assert.equal(s20.battles, 227);
-  assert.equal(s20.wr, 99.6);
-  assert.equal(s18.wr, 95.2);
-  assert.equal(siegeSeasonShort("Season 22 - Complete"), "S22");
-  assert.equal(data.battles[0].season, "S22");
-  assert.equal(data.seasons?.length, 10);
-});
-
-check("據點進攻：合併新賽季資料（battleId 去重）", () => {
-  const base = normalizeSiegeDataset(SIEGE_BATTLES);
-  const sample = { ...base.battles[0], battleId: 999999999, season: "S23", seasonName: "Season 23 - Complete" };
-  const incoming = normalizeSiegeDataset({
-    ...base,
-    season: "Season 23 - Complete",
-    seasons: ["S23"],
-    battles: [sample],
-    collectedAt: new Date().toISOString(),
-  });
-  const merged = mergeSiegeDatasets(base, incoming);
-  assert.equal(merged.battles.length, base.battles.length + 1);
-  assert.ok(merged.seasons?.includes("S23"));
-  assert.equal(merged.season, "Season 13 – Season 23");
-  assert.equal(merged.battles.find((b) => b.battleId === 999999999)?.season, "S23");
-});
-
-check("據點進攻：自訂防守隊（紀錄中沒有相同隊伍）", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  const custom = [14034, 28515, 20115];
-  const advice = recommendSiegeCounters(data, analysis, siegeTeamKey(custom), custom);
-  assert.equal(advice.defense?.battles, 0);
-  assert.deepEqual(advice.defense?.team, [14034, 20115, 28515]);
-  assert.equal(advice.exactPairs.length, 0);
-  assert.ok(advice.similarDefenses.length >= 2);
-  assert.ok(advice.recommendations.length > 0);
-});
-
 check("一鍵配隊目標：攻擊 / 防禦 / 體力", () => {
   const stats = { hp: 30000, atk: 2000, def: 1500, spd: 200, cr: 100, cd: 200, res: 100, acc: 50 };
   assert.equal(objectiveOf(stats, "atk"), 2000);
   assert.equal(objectiveOf(stats, "def"), 1500);
   assert.equal(objectiveOf(stats, "hp"), 30000);
-});
-
-check("據點進攻：全新防守隊也會推荐 Nosna44 的參考進攻隊", () => {
-  const data = normalizeSiegeDataset(SIEGE_BATTLES);
-  const analysis = analyzeSiegeBattles(data);
-  const custom = [900001, 900002, 900003];
-  const advice = recommendSiegeCounters(data, analysis, siegeTeamKey(custom), custom);
-  assert.equal(advice.defense?.battles, 0);
-  assert.equal(advice.recommendations.length, 0);
-  assert.ok(advice.fallbackTeams.length > 0);
-  assert.equal(advice.fallbackTeams[0].source, "fallback");
-  assert.equal(advice.fallbackTeams[0].team.length, 3);
 });
 
 console.log("\n[16] 精魔建議（寶石變換）");

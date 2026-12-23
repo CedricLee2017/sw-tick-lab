@@ -186,7 +186,7 @@ export interface Settings {
   excludedRunes: number[];
   /** 配符時固定要使用的符文 */
   includedRunes: number[];
-  /** 配神器時排除的神器（儲存庫可一鍵把整隻魔靈或整隊的神器排除） */
+  /** 神器倉庫排除的神器（儲存庫可一鍵把整隻魔靈或整隊的神器排除） */
   excludedArtifacts: number[];
   /** 符文副屬排名假設每條可精煉副屬都達到英雄磨石上限 */
   rankHeroGrind: boolean;
@@ -349,7 +349,7 @@ interface Store {
   toggleRuneFlag: (kind: RuneFlag, id: number) => void;
   /** 一次設定多顆符文的鎖定 / 排除 / 固定 */
   setRuneFlag: (kind: RuneFlag, ids: number[], on: boolean) => void;
-  /** 一次設定多件神器是否排除（配神器時不會選用） */
+  /** 一次設定多件神器是否排除（只影響神器倉庫 / 神器推薦的排除標記） */
   setArtifactExcluded: (ids: number[], on: boolean) => void;
   /** 將收藏配裝的符文「上符」到指定魔靈（只修改本工具的本機資料） */
   equipRunes: (unitId: number, runeIds: number[]) => number;

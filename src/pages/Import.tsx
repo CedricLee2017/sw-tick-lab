@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  UploadCloud, FileJson, Gauge, Wand2, ShieldCheck, Sparkles, BookOpen, ClipboardPaste, Trash2, Zap, CloudDownload, Database, Download, RefreshCw,
+  UploadCloud, FileJson, Gauge, Wand2, ShieldCheck, Sparkles, BookOpen, ClipboardPaste, Trash2, Zap, CloudDownload, Database, Download, RefreshCw, Timer,
 } from "lucide-react";
 import { monsterOf, unitLabel, useStore } from "../store";
 import { PARSE_VERSION } from "../lib/parse";
@@ -502,8 +502,8 @@ export default function ImportPage() {
               </div>
 
               <div className="row wrap" style={{ marginTop: 16, gap: 8 }}>
-                <a className="btn btn-primary" href="#/speed"><Gauge size={15} /> 前往速度實驗室</a>
-                <a className="btn" href="#/optimizer"><Wand2 size={15} /> 開始配符</a>
+                <a className="btn btn-primary" href="#/optimizer"><Wand2 size={15} /> 開始配符</a>
+                <a className="btn" href="#/speedtick"><Timer size={15} /> Speed Tick 計算器</a>
                 <a className="btn btn-ghost" href="#/monsters"><BookOpen size={15} /> 查看魔靈</a>
                 <span className="dim tiny" style={{ marginLeft: "auto" }}>
                   {fastest ? `目前最快：${unitLabel(fastest.unit)} ${fastest.stats.panelSpd ?? fastest.stats.spd} 面板速（Tick ${fastest.stats.tick}）` : "尚無配符資料"}
