@@ -1407,6 +1407,39 @@ p { margin: 0; }
 .team-advanced > summary::-webkit-details-marker { display: none; }
 .team-advanced > summary::before { content: "▸ "; color: var(--gold); }
 .team-advanced[open] > summary::before { content: "▾ "; }
+.team-adv-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-soft);
+}
+.team-adv-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: .02em;
+}
+.team-adv-hint { font-size: 10px; font-weight: 400; color: var(--muted); }
+.team-adv-note { margin-top: 5px; line-height: 1.5; }
+.team-adv-section .team-mode > span { font-size: 10px; }
+.team-req-table { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.team-req-head,
+.team-req-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+.team-req-head { font-size: 10px; color: var(--muted); font-weight: 600; text-align: center; }
+.team-req-head > span:first-child { text-align: left; }
+.team-req-label { font-size: 11px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.team-fields .team-req-input { width: 100%; padding: 5px 6px; text-align: center; }
+.team-req-input::placeholder { color: var(--muted); opacity: .65; font-size: 11px; }
+.team-advanced-sub { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+.team-advanced-sub > summary { font-size: 11px; }
 .team-result { border-color: rgba(242, 198, 92, .22); }
 .team-result-grid {
   display: grid;

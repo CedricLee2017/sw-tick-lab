@@ -40,6 +40,17 @@ const MIN_LABELS: Record<StatKey, string> = {
   acc: "命中",
 };
 
+/** 進階調整「數值要求」表格的屬性順序（速度另由面板速度 / 目標 Tick 控制） */
+const TEAM_REQ_STATS: [StatKey, string][] = [
+  ["hp", "體力"],
+  ["atk", "攻擊"],
+  ["def", "防禦"],
+  ["cr", "暴率"],
+  ["cd", "暴傷"],
+  ["res", "抵抗"],
+  ["acc", "命中"],
+];
+
 /** 技能傷害目標固定使用的傷害選項（只用來排序，與實際對手無關） */
 const TEAM_DAMAGE_OPTS: DamageOptions = {
   crit: "average",
@@ -2473,7 +2484,7 @@ export default function TeamOptimizerPage() {
               </div>
 
               <details className="team-advanced">
-                <summary>進階調整（提條、隊長技、權重、套裝、數值上下限、焦點）</summary>
+                <summary>進階調整（數值要求、套裝、速度細節、焦點）</summary>
                 {laterCount > 0 && (
                   <button
                     type="button"
@@ -2485,244 +2496,246 @@ export default function TeamOptimizerPage() {
                     <Zap size={12} /> 提條／強化帶入後續 {laterCount} 隻
                   </button>
                 )}
-                <div className="team-fields">
-                <label>
-                  <span>面板速度上限（額外）</span>
-                  <NumberInput
-                    className="input mono"
-                    min={0}
-                    max={500}
-                    value={m.panelExtraMax}
-                    onChange={(v) => updateMember(i, { panelExtraMax: Math.max(0, v) })}
-                    title="0 = 不限；和上面的面板速度用同一種單位（基礎速度與隊長技以外的額外速度）"
-                  />
-                </label>
-                <label>
-                  <span>提條 %</span>
-                  <NumberInput className="input mono" min={0} max={100} value={m.boostPct} onChange={(v) => updateMember(i, { boostPct: Math.max(0, Math.min(100, v)) })} title="這隻魔靈會收到的攻擊條 %（例如 風格 S3 全隊 +30）" />
-                </label>
-                <label>
-                  <span>隊長技 %</span>
-                  <input
-                    className="input mono"
-                    type="number"
-                    min={0}
-                    max={50}
-                    value={m.leadPct ?? ""}
-                    placeholder={`第 ${teamIndex + 1} 隊 ${leadPcts[teamIndex] ?? 0}`}
-                    onChange={(e) =>
-                      updateMember(i, {
-                        leadPct:
-                          e.target.value === ""
-                            ? null
-                            : Math.max(0, Math.min(50, Number(e.target.value) || 0)),
-                      })
-                    }
-                    title="速度隊長技加成（以這隻的基礎速度計算）；留空 = 跟隨全隊，輸入 0 = 這隻不吃隊長技"
-                  />
-                </label>
-                <label>
-                  <span>速度強化</span>
-                  <select className="select" value={m.speedBuff ? "on" : "off"} onChange={(e) => updateMember(i, { speedBuff: e.target.value === "on" })}>
-                    <option value="off">無</option>
-                    <option value="on">有（+30%）</option>
-                  </select>
-                </label>
-                <label>
-                  <span>神器速度 +%</span>
-                  <NumberInput
-                    className="input mono"
-                    min={0}
-                    max={100}
-                    value={m.artifactPct}
-                    onChange={(v) => updateMember(i, { artifactPct: Math.max(0, Math.min(100, v)) })}
-                    title="神器「速度增加效果 +%」（效果 206）；只有啟用速度強化時才會放大 Buff"
-                  />
-                </label>
-                <label>
-                  <span>抵抗下限</span>
-                  <NumberInput className="input mono" min={0} max={100} value={m.min.res ?? 0} onChange={(v) => patchMin(i, "res", Math.max(0, Math.min(100, v)))} />
-                </label>
-                <label>
-                  <span>暴率下限</span>
-                  <NumberInput className="input mono" min={0} max={100} value={m.min.cr ?? 0} onChange={(v) => patchMin(i, "cr", Math.max(0, Math.min(100, v)))} />
-                </label>
-                <label>
-                  <span>權重</span>
-                  <NumberInput className="input mono" min={1} max={10} value={m.weight} onChange={(v) => updateMember(i, { weight: Math.max(1, Math.min(10, v)) })} />
-                </label>
-                <label>
-                  <span>優先順序</span>
-                  <select
-                    className="select"
-                    value={m.priority}
-                    onChange={(e) => updateMember(i, { priority: Number(e.target.value) || 0 })}
-                    title="1 = 最優先。設定後會先讓第 1 優先的魔靈拿到最高目標分數，再依序最大化其他魔靈；所有符文仍不可重複。"
-                  >
-                    <option value={0}>不指定</option>
-                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </label>
-                </div>
 
-              <details className="team-advanced">
-                <summary>套裝 / 主屬性 / 數值上下限</summary>
-                <div className="team-mode" style={{ marginBottom: 8 }}>
-                  <span>套裝模式</span>
-                  <div className="seg" role="radiogroup" aria-label={`第 ${i + 1} 隻套裝模式`}>
-                    <label className={`seg-item ${m.set4 !== 0 ? "on" : ""}`}>
-                      <input
-                        type="radio"
-                        name={`set-mode-${i}`}
-                        checked={m.set4 !== 0}
-                        onChange={() =>
-                          updateMember(i, {
-                            set4: m.set4 || FOUR_SETS[0]?.id || 0,
-                            set2b: 0,
-                            set2c: 0,
-                            ...(m.set2 === (m.set4 || FOUR_SETS[0]?.id) ? { set2: 0 } : {}),
-                          })
-                        }
-                      />
-                      4 + 2
-                    </label>
-                    <label className={`seg-item ${m.set4 === 0 ? "on" : ""}`}>
-                      <input
-                        type="radio"
-                        name={`set-mode-${i}`}
-                        checked={m.set4 === 0}
-                        onChange={() => updateMember(i, { set4: 0 })}
-                      />
-                      3 × 2（三個 2 件套）
-                    </label>
+                <div className="team-adv-section">
+                  <div className="team-adv-title">
+                    數值要求
+                    <span className="team-adv-hint">0 或留空 = 不限（實戰數值）</span>
+                  </div>
+                  <div className="team-req-table">
+                    <div className="team-req-head" aria-hidden="true">
+                      <span>屬性</span>
+                      <span>下限</span>
+                      <span>上限</span>
+                    </div>
+                    {TEAM_REQ_STATS.map(([key, label]) => {
+                      const percent = key === "cr" || key === "res" || key === "acc";
+                      const limit = percent ? 100 : 100000;
+                      return (
+                        <div className="team-req-row" key={key}>
+                          <span className="team-req-label">{label}</span>
+                          <NumberInput
+                            className="input mono team-req-input"
+                            min={0}
+                            max={limit}
+                            value={m.min[key] ?? 0}
+                            blankZero
+                            placeholder="不限"
+                            aria-label={`${label}下限`}
+                            title={`${label}下限（0 或留空 = 不限）`}
+                            onChange={(v) => patchMin(i, key, Math.max(0, Math.min(limit, v)))}
+                          />
+                          <NumberInput
+                            className="input mono team-req-input"
+                            min={0}
+                            max={limit}
+                            value={m.max[key] ?? 0}
+                            blankZero
+                            placeholder="不限"
+                            aria-label={`${label}上限`}
+                            title={`${label}上限（0 或留空 = 不限）`}
+                            onChange={(v) => patchMax(i, key, Math.max(0, Math.min(limit, v)))}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="tiny dim team-adv-note">
+                    下限不可大於上限；從預設隊載入時會自動帶入目前面板。速度請用上面的面板速度與下方「速度細節」。
                   </div>
                 </div>
-                <div className="team-fields">
-                  <label>
-                    <span>4 件套</span>
-                    <select className="select" value={m.set4} onChange={(e) => {
-                      const set4 = Number(e.target.value);
-                      updateMember(i, {
-                        set4,
-                        set2b: 0,
-                        set2c: 0,
-                        ...(set4 === m.set2 ? { set2: 0 } : {}),
-                      });
-                    }}>
-                      <option value={0}>不指定</option>
-                      {FOUR_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
-                  </label>
-                  {m.set4 === 0 ? (
-                    <>
-                      {([
-                        ["set2", "2 件套 ①"],
-                        ["set2b", "2 件套 ②"],
-                        ["set2c", "2 件套 ③"],
-                      ] as const).map(([key, label]) => (
-                        <label key={key}>
-                          <span>{label}</span>
-                          <select
-                            className="select"
-                            value={m[key]}
-                            onChange={(e) => updateMember(i, { [key]: Number(e.target.value) })}
-                          >
-                            <option value={0}>不指定</option>
-                            {TWO_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                          </select>
-                        </label>
-                      ))}
-                    </>
-                  ) : (
+
+                <div className="team-adv-section">
+                  <div className="team-adv-title">套裝與主屬性</div>
+                  <div className="team-mode" style={{ marginBottom: 8 }}>
+                    <span>套裝模式</span>
+                    <div className="seg" role="radiogroup" aria-label={`第 ${i + 1} 隻套裝模式`}>
+                      <label className={`seg-item ${m.set4 !== 0 ? "on" : ""}`}>
+                        <input
+                          type="radio"
+                          name={`set-mode-${i}`}
+                          checked={m.set4 !== 0}
+                          onChange={() =>
+                            updateMember(i, {
+                              set4: m.set4 || FOUR_SETS[0]?.id || 0,
+                              set2b: 0,
+                              set2c: 0,
+                              ...(m.set2 === (m.set4 || FOUR_SETS[0]?.id) ? { set2: 0 } : {}),
+                            })
+                          }
+                        />
+                        4 + 2
+                      </label>
+                      <label className={`seg-item ${m.set4 === 0 ? "on" : ""}`}>
+                        <input
+                          type="radio"
+                          name={`set-mode-${i}`}
+                          checked={m.set4 === 0}
+                          onChange={() => updateMember(i, { set4: 0 })}
+                        />
+                        3 × 2（三個 2 件套）
+                      </label>
+                    </div>
+                  </div>
+                  <div className="team-fields">
                     <label>
-                      <span>2 件套</span>
-                      <select className="select" value={m.set2} onChange={(e) => {
-                        const set2 = Number(e.target.value);
-                        updateMember(i, { set2, ...(set2 === m.set4 ? { set4: 0 } : {}) });
+                      <span>4 件套</span>
+                      <select className="select" value={m.set4} onChange={(e) => {
+                        const set4 = Number(e.target.value);
+                        updateMember(i, {
+                          set4,
+                          set2b: 0,
+                          set2c: 0,
+                          ...(set4 === m.set2 ? { set2: 0 } : {}),
+                        });
                       }}>
                         <option value={0}>不指定</option>
-                        {TWO_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        {FOUR_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </select>
                     </label>
-                  )}
-                  {([2, 4, 6] as number[]).map((slot) => (
-                    <label key={slot}>
-                      <span>{slot} 號主屬性</span>
-                      <select className="select" value={m.mains[slot] ?? 0} onChange={(e) => {
-                        const mains = { ...m.mains };
-                        const v2 = Number(e.target.value);
-                        if (v2) mains[slot] = v2; else delete mains[slot];
-                        updateMember(i, { mains });
-                      }}>
-                        {MAIN_OPTIONS[slot].map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-                {m.set4 === 0 && (
-                  <div className="tiny dim" style={{ marginTop: 4 }}>
-                    3×2 可以只選 1～3 組，同一套裝也能重複選：例如 ①保護 ②意志 ③意志＝保護 ×2＋意志 ×4；三個都選保護＝保護 ×6。
+                    {m.set4 === 0 ? (
+                      <>
+                        {([
+                          ["set2", "2 件套 ①"],
+                          ["set2b", "2 件套 ②"],
+                          ["set2c", "2 件套 ③"],
+                        ] as const).map(([key, label]) => (
+                          <label key={key}>
+                            <span>{label}</span>
+                            <select
+                              className="select"
+                              value={m[key]}
+                              onChange={(e) => updateMember(i, { [key]: Number(e.target.value) })}
+                            >
+                              <option value={0}>不指定</option>
+                              {TWO_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                          </label>
+                        ))}
+                      </>
+                    ) : (
+                      <label>
+                        <span>2 件套</span>
+                        <select className="select" value={m.set2} onChange={(e) => {
+                          const set2 = Number(e.target.value);
+                          updateMember(i, { set2, ...(set2 === m.set4 ? { set4: 0 } : {}) });
+                        }}>
+                          <option value={0}>不指定</option>
+                          {TWO_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {([2, 4, 6] as number[]).map((slot) => (
+                      <label key={slot}>
+                        <span>{slot} 號主屬性</span>
+                        <select className="select" value={m.mains[slot] ?? 0} onChange={(e) => {
+                          const mains = { ...m.mains };
+                          const v2 = Number(e.target.value);
+                          if (v2) mains[slot] = v2; else delete mains[slot];
+                          updateMember(i, { mains });
+                        }}>
+                          {MAIN_OPTIONS[slot].map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+                        </select>
+                      </label>
+                    ))}
                   </div>
-                )}
-                <div className="tiny dim" style={{ marginTop: 8 }}>
-                  數值下限（0 = 不限；從預設隊載入時會自動帶入目前面板）
+                  {m.set4 === 0 && (
+                    <div className="tiny dim team-adv-note">
+                      3×2 可以只選 1～3 組，同一套裝也能重複選：例如 ①保護 ②意志 ③意志＝保護 ×2＋意志 ×4；三個都選保護＝保護 ×6。
+                    </div>
+                  )}
                 </div>
-                <div className="team-fields">
-                  {([
-                    ["hp", "體力"],
-                    ["atk", "攻擊"],
-                    ["def", "防禦"],
-                    ["cr", "暴率"],
-                    ["cd", "暴傷"],
-                    ["res", "抵抗"],
-                    ["acc", "命中"],
-                  ] as [StatKey, string][]).map(([key, label]) => (
-                    <label key={key}>
-                      <span>{label}下限</span>
-                      <NumberInput
-                        className="input mono"
-                        min={0}
-                        max={key === "cr" || key === "res" || key === "acc" ? 100 : 100000}
-                        value={m.min[key] ?? 0}
-                        onChange={(v) => patchMin(i, key, Math.max(0, v))}
-                      />
-                    </label>
-                  ))}
-                </div>
-                <div className="tiny dim" style={{ marginTop: 8 }}>
-                  數值上限（0 = 不限；實戰數值，速度用上面的「面板速度上限」）
-                </div>
-                <div className="team-fields">
-                  {([
-                    ["hp", "體力"],
-                    ["atk", "攻擊"],
-                    ["def", "防禦"],
-                    ["cr", "暴率"],
-                    ["cd", "暴傷"],
-                    ["res", "抵抗"],
-                    ["acc", "命中"],
-                  ] as [StatKey, string][]).map(([key, label]) => (
-                    <label key={key}>
-                      <span>{label}上限</span>
-                      <NumberInput
-                        className="input mono"
-                        min={0}
-                        max={key === "cr" || key === "res" || key === "acc" ? 100 : 100000}
-                        value={m.max[key] ?? 0}
-                        onChange={(v) => patchMax(i, key, Math.max(0, v))}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </details>
 
-              <details className="team-advanced">
-                <summary>焦點屬性（{m.focus.length} 組）</summary>
-                <FocusEditor
-                  value={m.focus}
-                  onChange={(focus) => updateMember(i, { focus })}
-                />
-              </details>
+                <div className="team-adv-section">
+                  <div className="team-adv-title">速度細節</div>
+                  <div className="team-fields">
+                    <label>
+                      <span>面板速度上限（額外）</span>
+                      <NumberInput
+                        className="input mono"
+                        min={0}
+                        max={500}
+                        value={m.panelExtraMax}
+                        blankZero
+                        placeholder="不限"
+                        onChange={(v) => updateMember(i, { panelExtraMax: Math.max(0, v) })}
+                        title="0 或留空 = 不限；和上面的面板速度用同一種單位（基礎速度與隊長技以外的額外速度）"
+                      />
+                    </label>
+                    <label>
+                      <span>提條 %</span>
+                      <NumberInput className="input mono" min={0} max={100} value={m.boostPct} onChange={(v) => updateMember(i, { boostPct: Math.max(0, Math.min(100, v)) })} title="這隻魔靈會收到的攻擊條 %（例如 風格 S3 全隊 +30）" />
+                    </label>
+                    <label>
+                      <span>隊長技 %</span>
+                      <input
+                        className="input mono"
+                        type="number"
+                        min={0}
+                        max={50}
+                        value={m.leadPct ?? ""}
+                        placeholder={`第 ${teamIndex + 1} 隊 ${leadPcts[teamIndex] ?? 0}`}
+                        onChange={(e) =>
+                          updateMember(i, {
+                            leadPct:
+                              e.target.value === ""
+                                ? null
+                                : Math.max(0, Math.min(50, Number(e.target.value) || 0)),
+                          })
+                        }
+                        title="速度隊長技加成（以這隻的基礎速度計算）；留空 = 跟隨全隊，輸入 0 = 這隻不吃隊長技"
+                      />
+                    </label>
+                    <label>
+                      <span>速度強化</span>
+                      <select className="select" value={m.speedBuff ? "on" : "off"} onChange={(e) => updateMember(i, { speedBuff: e.target.value === "on" })}>
+                        <option value="off">無</option>
+                        <option value="on">有（+30%）</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>神器速度 +%</span>
+                      <NumberInput
+                        className="input mono"
+                        min={0}
+                        max={100}
+                        value={m.artifactPct}
+                        onChange={(v) => updateMember(i, { artifactPct: Math.max(0, Math.min(100, v)) })}
+                        title="神器「速度增加效果 +%」（效果 206）；只有啟用速度強化時才會放大 Buff"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="team-adv-section">
+                  <div className="team-adv-title">優化權重</div>
+                  <div className="team-fields">
+                    <label>
+                      <span>權重</span>
+                      <NumberInput className="input mono" min={1} max={10} value={m.weight} onChange={(v) => updateMember(i, { weight: Math.max(1, Math.min(10, v)) })} />
+                    </label>
+                    <label>
+                      <span>優先順序</span>
+                      <select
+                        className="select"
+                        value={m.priority}
+                        onChange={(e) => updateMember(i, { priority: Number(e.target.value) || 0 })}
+                        title="1 = 最優先。設定後會先讓第 1 優先的魔靈拿到最高目標分數，再依序最大化其他魔靈；所有符文仍不可重複。"
+                      >
+                        <option value={0}>不指定</option>
+                        {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <details className="team-advanced team-advanced-sub">
+                  <summary>焦點屬性（{m.focus.length} 組）</summary>
+                  <FocusEditor
+                    value={m.focus}
+                    onChange={(focus) => updateMember(i, { focus })}
+                  />
+                </details>
               </details>
               {(pinned || m.includeRunes.length > 0) && (
                 <div className="tiny dim" style={{ marginTop: 4 }}>

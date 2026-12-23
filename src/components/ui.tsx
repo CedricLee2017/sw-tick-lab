@@ -578,6 +578,7 @@ export function NumberInput({
   max,
   step,
   className = "input mono",
+  blankZero = false,
   onFocus,
   onBlur,
   ...rest
@@ -588,20 +589,24 @@ export function NumberInput({
   max?: number;
   /** 清空後失焦時要帶入的值（預設 min ?? 0） */
   fallback?: number;
+  /** 值為 0 時顯示空白（讓 placeholder 可見，適合「0 = 不限」的欄位） */
+  blankZero?: boolean;
 }) {
-  const [text, setText] = useState(() => (Number.isFinite(value) ? String(value) : ""));
+  const display = (n: number) => (Number.isFinite(n) ? (blankZero && n === 0 ? "" : String(n)) : "");
+  const [text, setText] = useState(() => display(value));
   const focused = useRef(false);
 
   useEffect(() => {
-    if (!focused.current) setText(Number.isFinite(value) ? String(value) : "");
-  }, [value]);
+    if (!focused.current) setText(display(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, blankZero]);
 
   const commit = (raw: string) => {
     let n = Number(raw);
     if (raw.trim() === "" || !Number.isFinite(n)) n = fallback ?? min ?? 0;
     if (min != null) n = Math.max(min, n);
     if (max != null) n = Math.min(max, n);
-    setText(String(n));
+    setText(blankZero && n === 0 ? "" : String(n));
     if (n !== value) onChange(n);
   };
 
