@@ -105,14 +105,25 @@ export default function OverviewPage() {
                 <thead>
                   <tr>
                     <th>效率門檻</th>
-                    <th className="num">符文數量</th>
+                    <th className="num">全部</th>
+                    {[13, 15, 3].map((id) => (
+                      <th key={id} className="num">
+                        <span className="row" style={{ gap: 5, justifyContent: "flex-end" }}>
+                          <span className="rune-dot" style={{ background: setColor(id) }} />
+                          {SET_BY_ID[id]?.name}
+                        </span>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {summary.effCounts.map((row) => (
                     <tr key={row.threshold}>
                       <td className="mono gold" style={{ fontWeight: 700 }}>≥ {row.threshold}%</td>
-                      <td className="num mono" style={{ fontWeight: 700 }}>{fmt(row.count)}</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{fmt(row.all)}</td>
+                      {[13, 15, 3].map((id) => (
+                        <td key={id} className="num mono">{fmt(row.sets[id] ?? 0)}</td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>

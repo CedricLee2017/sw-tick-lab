@@ -40,7 +40,9 @@ export interface SpeedThresholdCount {
 
 export interface EffThresholdCount {
   threshold: number;
-  count: number;
+  all: number;
+  /** 暴走 / 意志 / 迅速各自的數量 */
+  sets: Record<number, number>;
 }
 
 /** 符文速度：速度副屬性（含精煉）＋ 速度固有屬性 */
@@ -142,11 +144,17 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     return { threshold, all, sets };
   });
 
-  // 高效率符文：效率（含精煉與目前比重）達門檻的數量
-  const effCounts: EffThresholdCount[] = EFF_THRESHOLDS.map((threshold) => ({
-    threshold,
-    count: account.runes.filter((r) => r.eff >= threshold).length,
-  }));
+  // 高效率符文：效率（含精煉與目前比重）達門檻的數量（全部與暴走 / 意志 / 迅速）
+  const effCounts: EffThresholdCount[] = EFF_THRESHOLDS.map((threshold) => {
+    const sets: Record<number, number> = { [TOP_EFF_SET_IDS.violent]: 0, [TOP_EFF_SET_IDS.will]: 0, [TOP_EFF_SET_IDS.swift]: 0 };
+    let all = 0;
+    for (const r of account.runes) {
+      if (r.eff < threshold) continue;
+      all += 1;
+      if (sets[r.set] != null) sets[r.set] += 1;
+    }
+    return { threshold, all, sets };
+  });
 
   // 6 星符文效率排行（主屬性＋副屬性比重＋目前效率權重）
   const effPool: RuneEffEntry[] = account.runes
