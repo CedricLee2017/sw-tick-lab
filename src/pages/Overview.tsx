@@ -51,8 +51,8 @@ export default function OverviewPage() {
         />
       </div>
 
-      <div className="grid g2" style={{ marginTop: 16, alignItems: "start" }}>
-        <div className="col" style={{ gap: 16 }}>
+      <div className="grid g2 overview-grid" style={{ marginTop: 16, alignItems: "start" }}>
+        <div className="col overview-col" style={{ gap: 16 }}>
           <div className="card">
             <div className="card-head">
               <div>
@@ -62,7 +62,7 @@ export default function OverviewPage() {
               <a className="tiny" href="#/runes">符文倉庫 <ArrowUpRight size={11} /></a>
             </div>
             <div className="card-pad" style={{ paddingTop: 4 }}>
-              <table className="table">
+              <table className="table overview-stat-table">
                 <thead>
                   <tr>
                     <th>速度門檻</th>
@@ -101,7 +101,7 @@ export default function OverviewPage() {
               <a className="tiny" href="#/runes">符文倉庫 <ArrowUpRight size={11} /></a>
             </div>
             <div className="card-pad" style={{ paddingTop: 4 }}>
-              <table className="table">
+              <table className="table overview-stat-table">
                 <thead>
                   <tr>
                     <th>效率門檻</th>
