@@ -23,6 +23,7 @@ const OFFLINE_CONFIG: ApiConfig = {
   forceLogin: false,
   uploads: false,
   memberFeatures: [...DEFAULT_MEMBER_FEATURES],
+  passwordReset: false,
 };
 
 export const useAuth = create<AuthState>((set) => ({

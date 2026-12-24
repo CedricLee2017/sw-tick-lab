@@ -3,3 +3,13 @@
 
 SESSION_SECRET="用 openssl rand -base64 48 產生"
 ADMIN_EMAILS=""
+
+# 忘記密碼／重設密碼電郵（Brevo，可用已驗證的單一 Gmail 寄件人；免費每日約 300 封）
+# 正式環境：npx wrangler pages secret put BREVO_API_KEY --project-name sw-tick-lab
+BREVO_API_KEY=""
+# Brevo 的 Sender 電郵（需先在 Brevo 按驗證信完成驗證）
+MAIL_FROM="SW Tick Lab <your-gmail@gmail.com>"
+# 備用：Resend（需先驗證網域）
+RESEND_API_KEY=""
+# 選填：網站對外網址，用來產生重設連結；留空自動使用請求網址
+APP_ORIGIN=""

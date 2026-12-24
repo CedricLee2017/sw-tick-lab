@@ -14,3 +14,7 @@ bucket_name = "swticklab-saves"
 [vars]
 # 管理員的 Email（逗號分隔）。登入時符合的帳號會自動取得 admin 角色。
 ADMIN_EMAILS = "leechungkit2011@gmail.com"
+# 忘記密碼電郵寄件人（Brevo：需先驗證這個 Sender 電郵）；BREVO_API_KEY 用 wrangler pages secret put 設定
+MAIL_FROM = "SW Tick Lab <leechungkit2011@gmail.com>"
+# 重設密碼連結使用的對外網址
+APP_ORIGIN = "https://sw-tick-lab.pages.dev"

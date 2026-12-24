@@ -257,8 +257,15 @@ npx wrangler pages deploy dist --project-name sw-tick-lab
 ```bash
 npx wrangler d1 execute sw-tick-lab-db --remote --command "UPDATE settings SET v='1' WHERE k='force_login'"
 ```
-- **已上線的 API**：`GET /api/config`（含 `memberFeatures` 會員開放頁面清單）、`GET /api/auth/me`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/password`、`POST /api/auth/logout`、`GET /api/uploads`（自己的上傳紀錄）、`POST /api/uploads`、`GET /api/uploads/latest`（最新存檔原文）、`GET /api/uploads/:id`（自己的指定存檔原文／下載）、`DELETE /api/uploads/:id`（刪除自己的雲端存檔）、`GET|PUT /api/library`（儲存庫同步），以及 `/api/admin/*`（含 `GET|PUT /api/admin/features` 會員功能開放設定）。
-- **重設密碼**：管理員可在本機執行 `npm run set-password -- email`（互動輸入），或加上 `--generate` 產生臨時密碼；寫入的是同一套 PBKDF2 verifier 格式，網站可直接登入。
+- **已上線的 API**：`GET /api/config`（含 `memberFeatures` 會員開放頁面清單與 `passwordReset` 開關）、`GET /api/auth/me`、`POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/password`、`POST /api/auth/forgot-password`、`GET|POST /api/auth/reset-password`、`POST /api/auth/logout`、`GET /api/uploads`（自己的上傳紀錄）、`POST /api/uploads`、`GET /api/uploads/latest`（最新存檔原文）、`GET /api/uploads/:id`（自己的指定存檔原文／下載）、`DELETE /api/uploads/:id`（刪除自己的雲端存檔）、`GET|PUT /api/library`（儲存庫同步），以及 `/api/admin/*`（含 `GET|PUT /api/admin/features` 會員功能開放設定）。
+- **忘記密碼（會員自助）**：登入頁「忘記密碼？」輸入 Email 後，系統以 **Brevo**（有 `BREVO_API_KEY` + `MAIL_FROM` 時優先）或 Resend 寄出 30 分鐘內有效的一次性重設連結（`/?reset=...`）；D1 `password_reset_tokens` 只存 token 的 SHA-256 hash，連結用過或重設完成即失效，並同步清除該帳號其他未用 token。無論 Email 是否存在都回傳相同訊息，避免探測會員帳號。Brevo 可用已驗證的單一 Gmail 作寄件人，不需要自己的網域（免費方案每日約 300 封）：
+  - 在 [Brevo](https://www.brevo.com/) 註冊 → Senders, Domains & Deductible IPs → **Add a Sender** 加入你的 Gmail 並按驗證信完成驗證
+  - 在 Brevo → SMTP & API → API Keys 建立 key
+  - `npx wrangler pages secret put BREVO_API_KEY --project-name sw-tick-lab`
+  - 在 `wrangler.toml` 的 `[vars]` 設定 `MAIL_FROM = "SW Tick Lab <你的gmail@gmail.com>"`
+  - 套用 D1 migration：`npx wrangler d1 execute sw-tick-lab-db --remote --file=db/migrate-011-password-reset.sql`
+  - 未設定電郵服務時，登入頁會顯示聯絡管理員，API 回 503。
+- **管理員重設密碼**：管理員可在本機執行 `npm run set-password -- email`（互動輸入），或加上 `--generate` 產生臨時密碼；寫入的是同一套 PBKDF2 verifier 格式，網站可直接登入。
 - **存檔自動備份（Cloudflare R2）**：登入後在「匯入」頁上傳 JSON，瀏覽器解析完會背景呼叫 `POST /api/uploads`；Worker 把原始 JSON 串流寫進 R2（`saves/u{會員}/…`），再於 D1 記一筆（玩家遊戲 ID、公會名稱、檔名、大小、魔靈數、符文數）。R2 的 object key 與後台下載檔名都會帶上玩家名稱，方便辨識。
   - 上傳時會帶 `x-sw-wizard-id`（存檔內的 `wizard_info.wizard_id`）。同一個會員再次上傳同一個遊戲 ID 時，Worker 會刪除舊的 R2 檔案並把舊紀錄標記為已刪除，只保留最新一份；舊版沒有 `wizard_id` 的紀錄會退回用召喚師名稱比對。
   - 每位會員每 24 小時最多 30 次、單檔上限 25MB；示範帳號不會上傳。
@@ -278,7 +285,7 @@ npx wrangler d1 execute sw-tick-lab-db --remote --command "UPDATE settings SET v
   - **14 天內才有效**：以 JSON 內容的匯出時間（`tvalue` / `tvaluelocal`，沒有時退回 `wizard_last_login` 或 `exportedAt`）判斷；超過 14 天（或無法判斷時間）會顯示 error，前端與後端都會拒絕載入／上傳，請重新用 SWEX 匯出。上傳紀錄會保存 `source_time`（JSON 匯出時間）。
 - **角色與頁面開放**：角色只有「會員（user）」與「管理員（admin）」。只有管理員能進入「後台」與 `/api/admin/*`；會員能看到的頁面由後台「功能開放」決定，未開放的頁面會從選單隱藏，直接輸入網址也會導回匯入頁。**預設開放**：總覽、魔靈圖鑑、Speed Tick、接速計算、配符、一鍵配隊、儲存庫、預設隊、魔靈召喚記錄（其餘頁面預設關閉，可在後台開關）。舊的 `users.tier` 欄位保留在資料表但不再生效。
 - **資料隔離**：每位會員的存檔各自存在 R2 的 `saves/u{會員ID}/…`，D1 查詢、下載、刪除都帶 `user_id` 條件；會員只能看到自己的雲端存檔與儲存庫。只有 `role = admin` 的帳號能透過 `/api/admin/uploads` 與 `/api/admin/uploads/:id/download` 列出、下載或刪除其他人的原始 JSON。
-- **環境變數**：`SESSION_SECRET`（Pages secret）、`ADMIN_EMAILS`（`wrangler.toml`）。
+- **環境變數**：`SESSION_SECRET`（Pages secret）、`BREVO_API_KEY`（Pages secret，忘記密碼電郵；備用 `RESEND_API_KEY`）、`ADMIN_EMAILS`、`MAIL_FROM`、選填 `APP_ORIGIN`（產生重設連結用，留空跟隨請求網址）。
 - 本機測試後端：
 
 ```bash

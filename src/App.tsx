@@ -6,6 +6,7 @@ import { accountGameLabel, ensureOwner, useStore } from "./store";
 import { useAuth } from "./lib/auth";
 import { Modal } from "./components/ui";
 import LoginPage, { LoginForm } from "./pages/Login";
+import ResetPasswordPage from "./pages/ResetPassword";
 import ImportPage from "./pages/Import";
 import OverviewPage from "./pages/Overview";
 import BestiaryPage from "./pages/Bestiary";
@@ -111,6 +112,8 @@ export default function App() {
   const rankHeroGrind = useStore((s) => s.settings.rankHeroGrind);
   const { ready: authReady, user, config, init: initAuth, signOut } = useAuth();
   const [loginOpen, setLoginOpen] = useState(false);
+  /** 電郵重設密碼連結帶來的 token（?reset=...） */
+  const [resetToken, setResetToken] = useState<string | null>(() => new URLSearchParams(window.location.search).get("reset"));
   /** 手機「更多」面板 */
   const [moreOpen, setMoreOpen] = useState(false);
   const navRef = useRef<HTMLElement | null>(null);
@@ -288,6 +291,22 @@ export default function App() {
       })}
     </>
   );
+
+  // 從電郵重設連結進入：不論是否開啟強制登入，都先顯示設定新密碼頁
+  if (resetToken) {
+    return (
+      <ResetPasswordPage
+        token={resetToken}
+        onExit={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("reset");
+          window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+          setResetToken(null);
+          if (!useAuth.getState().user) setLoginOpen(true);
+        }}
+      />
+    );
+  }
 
   // 等登入狀態確認後才決定要不要顯示登入牆，避免閃一下內容
   if (!authReady) return <div className="boot-screen">載入中…</div>;

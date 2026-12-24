@@ -19,6 +19,8 @@ export interface ApiConfig {
   uploads: boolean;
   /** 目前開放給一般會員的頁面（後台「功能開放」設定） */
   memberFeatures: string[];
+  /** 是否已設定電郵服務，可用「忘記密碼」自助重設 */
+  passwordReset?: boolean;
 }
 
 export interface ApiSiegeToken {
@@ -67,6 +69,17 @@ export const api = {
     request<{ user: ApiUser }>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, name, verifier }) }),
   changePassword: (current: string, next: string) =>
     request<{ ok: true }>("/api/auth/password", { method: "POST", body: JSON.stringify({ current, next }) }),
+  forgotPassword: (email: string) =>
+    request<{ ok: true }>("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
+  resetPasswordInfo: (token: string) =>
+    request<{ email: string; name: string | null; expiresAt: number }>(
+      `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+    ),
+  resetPassword: (token: string, verifier: string) =>
+    request<{ ok: true; email: string }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, verifier }),
+    }),
   logout: () => request<{ ok: true }>("/api/auth/logout", { method: "POST" }),
 
   siegeToken: () => request<{ token: ApiSiegeToken | null }>("/api/siege/token"),
