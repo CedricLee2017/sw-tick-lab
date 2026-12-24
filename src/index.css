@@ -3229,3 +3229,26 @@ p { margin: 0; }
   background: rgba(242, 198, 92, .07);
 }
 .team-mirror-confirm .btn { white-space: nowrap; }
+
+/* ── 一鍵配隊：水舞型提條打手使用提醒 ── */
+.team-dancer-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.team-dancer-hint svg { flex: 0 0 auto; margin-top: 2px; }
+.team-dancer-hint.warn {
+  border: 1px solid rgba(242, 198, 92, .4);
+  background: rgba(242, 198, 92, .09);
+  color: var(--gold, #f2c65c);
+}
+.team-dancer-hint.ok {
+  border: 1px solid rgba(67, 217, 138, .32);
+  background: rgba(67, 217, 138, .07);
+  color: #9af0c2;
+}

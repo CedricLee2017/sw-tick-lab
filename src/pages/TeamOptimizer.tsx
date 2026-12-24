@@ -855,11 +855,29 @@ export default function TeamOptimizerPage() {
     setPlan(null);
     setError(null);
     resetSequence(teams * s);
-    notify(
-      teams > 1
-        ? `已套用隊型到 ${teams} 隊（共 ${teams * s} 隻）${nextLead.some((p) => p > 0) ? `，速度隊長技 ${nextLead.slice(0, teams).map((p) => `${p}%`).join(" / ")}` : ""}`
-        : `已依技能安排定位：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}`,
-    );
+    if (t.autoRule === "dancer") {
+      const missing = nextMembers
+        .map((m, idx) => (m.unitId ? null : idx + 1))
+        .filter((x): x is number => x != null);
+      if (missing.length > 0) {
+        notify(
+          `提醒：尚未選齊魔靈（缺第 ${missing.join("、")} 隻）。請先為三隻魔靈選角；選齊後會自動分配速隊長／提條／打手配置。`,
+          "err",
+        );
+      } else {
+        const booster = nextMembers.find((m) => m.role === "booster");
+        const bv = booster ? viewOf(booster.unitId) : undefined;
+        notify(
+          `已套用「水舞型提條打手」：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}。請在提條角「${bv ? unitLabel(bv.unit) : "提條"}」輸入面板速度，輸入後按「確認鏡象接速」。`,
+        );
+      }
+    } else {
+      notify(
+        teams > 1
+          ? `已套用隊型到 ${teams} 隊（共 ${teams * s} 隻）${nextLead.some((p) => p > 0) ? `，速度隊長技 ${nextLead.slice(0, teams).map((p) => `${p}%`).join(" / ")}` : ""}`
+          : `已依技能安排定位：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}`,
+      );
+    }
   };
 
   /** 水舞型：選好／更換魔靈後，自動依基速與技能重新分配速隊長／提條／打手 */
@@ -2203,6 +2221,17 @@ export default function TeamOptimizerPage() {
   const tablePageRows = tableRows.slice(tablePageStart, tablePageStart + TABLE_PAGE_SIZE);
 
   const dancerTemplateActive = templateOf(templateId).autoRule === "dancer";
+  const dancerMissing = members
+    .map((m, idx) => (m.unitId ? null : idx + 1))
+    .filter((x): x is number => x != null);
+  const dancerBoosters = members.filter((m) => m.unitId > 0 && m.role === "booster");
+  const dancerNeedSpeed = dancerMissing.length === 0 && dancerBoosters.some((m) => m.panelExtra <= 0);
+  const dancerBoosterNames = dancerBoosters
+    .map((m) => {
+      const v = viewOf(m.unitId);
+      return v ? unitLabel(v.unit) : "提條角";
+    })
+    .join("、");
 
   /** 在表格／手機清單點選一組後，切換到該組的符文卡片並帶到結果頂部 */
   const openPlanCards = (index: number) => {
@@ -2333,6 +2362,24 @@ export default function TeamOptimizerPage() {
             </button>
           )}
         </div>
+        {dancerTemplateActive && (
+          <div className={`team-dancer-hint ${dancerMissing.length > 0 || dancerNeedSpeed ? "warn" : "ok"}`}>
+            <AlertTriangle size={14} />
+            {dancerMissing.length > 0 ? (
+              <span>
+                <b>使用提醒：</b>仲未選齊魔靈（第 {dancerMissing.join("、")} 隻未選）。請先為三隻魔靈選角；選齊後會自動分配速隊長／提條／打手配置。
+              </span>
+            ) : dancerNeedSpeed ? (
+              <span>
+                <b>使用提醒：</b>已自動分配角色！請在提條角{dancerBoosterNames ? `「${dancerBoosterNames}」` : ""}的「面板速度（額外）」輸入速度，輸入後按附近新增的「確認鏡象接速」自動設定另外兩隻的接速下限。
+              </span>
+            ) : (
+              <span>
+                <b>使用提醒：</b>已輸入提條角面板速度，可按提條角下方的「確認鏡象接速」自動套用另外兩隻的接速最低速度要求。
+              </span>
+            )}
+          </div>
+        )}
         <details className="team-advanced" style={{ marginTop: 8 }}>
           <summary>
             進階設定：{DECK_CONTEXT_LABEL[content]} · 預算 {BUDGETS[budgetKey].label} · {optMode === "team" ? "結果" : "候選"} {resultCount} 組
