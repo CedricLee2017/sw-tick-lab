@@ -51,43 +51,73 @@ export default function OverviewPage() {
         />
       </div>
 
-      <div className="grid g2" style={{ marginTop: 16 }}>
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <div className="card-title">高速符文數量</div>
-              <div className="card-sub">速度＝速度副屬性（含精煉）＋速度固有屬性；達到門檻即計入</div>
+      <div className="grid g2" style={{ marginTop: 16, alignItems: "start" }}>
+        <div className="col" style={{ gap: 16 }}>
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">高速符文數量</div>
+                <div className="card-sub">速度＝速度副屬性（含精煉）＋速度固有屬性；達到門檻即計入</div>
+              </div>
+              <a className="tiny" href="#/runes">符文倉庫 <ArrowUpRight size={11} /></a>
             </div>
-            <a className="tiny" href="#/runes">符文倉庫 <ArrowUpRight size={11} /></a>
-          </div>
-          <div className="card-pad" style={{ paddingTop: 4 }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>速度門檻</th>
-                  <th className="num">全部</th>
-                  {[13, 15, 3].map((id) => (
-                    <th key={id} className="num">
-                      <span className="row" style={{ gap: 5, justifyContent: "flex-end" }}>
-                        <span className="rune-dot" style={{ background: setColor(id) }} />
-                        {SET_BY_ID[id]?.name}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {summary.speedCounts.map((row) => (
-                  <tr key={row.threshold}>
-                    <td className="mono gold" style={{ fontWeight: 700 }}>≥ {row.threshold}</td>
-                    <td className="num mono" style={{ fontWeight: 700 }}>{fmt(row.all)}</td>
+            <div className="card-pad" style={{ paddingTop: 4 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>速度門檻</th>
+                    <th className="num">全部</th>
                     {[13, 15, 3].map((id) => (
-                      <td key={id} className="num mono">{fmt(row.sets[id] ?? 0)}</td>
+                      <th key={id} className="num">
+                        <span className="row" style={{ gap: 5, justifyContent: "flex-end" }}>
+                          <span className="rune-dot" style={{ background: setColor(id) }} />
+                          {SET_BY_ID[id]?.name}
+                        </span>
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {summary.speedCounts.map((row) => (
+                    <tr key={row.threshold}>
+                      <td className="mono gold" style={{ fontWeight: 700 }}>≥ {row.threshold}</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{fmt(row.all)}</td>
+                      {[13, 15, 3].map((id) => (
+                        <td key={id} className="num mono">{fmt(row.sets[id] ?? 0)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">高效率符文數量</div>
+                <div className="card-sub">效率以主屬性＋副屬性按比重加權（含精煉）；達到門檻即計入</div>
+              </div>
+              <a className="tiny" href="#/runes">符文倉庫 <ArrowUpRight size={11} /></a>
+            </div>
+            <div className="card-pad" style={{ paddingTop: 4 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>效率門檻</th>
+                    <th className="num">符文數量</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.effCounts.map((row) => (
+                    <tr key={row.threshold}>
+                      <td className="mono gold" style={{ fontWeight: 700 }}>≥ {row.threshold}%</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{fmt(row.count)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 

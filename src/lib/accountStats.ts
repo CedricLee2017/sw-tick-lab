@@ -5,6 +5,8 @@ import type { Account, Artifact, BonusConfig, Monster, Rune, Stats, Unit } from 
 
 /** 總覽「高速符文」的速度門檻 */
 export const SPEED_THRESHOLDS = [30, 28, 27] as const;
+/** 總覽「高效率符文」的效率門檻（%） */
+export const EFF_THRESHOLDS = [115, 110, 105] as const;
 
 /** 總覽「最高效率符文」只看 6 星（主屬性＋副屬性比重計算，含目前效率權重） */
 export const TOP_EFF_LIMIT = 100;
@@ -34,6 +36,11 @@ export interface SpeedThresholdCount {
   all: number;
   /** 暴走 / 意志 / 迅速各自的數量 */
   sets: Record<number, number>;
+}
+
+export interface EffThresholdCount {
+  threshold: number;
+  count: number;
 }
 
 /** 符文速度：速度副屬性（含精煉）＋ 速度固有屬性 */
@@ -82,6 +89,8 @@ export interface AccountSummary {
   slots: Record<number, number>;
   /** 速度達門檻的符文數量（全部與暴走 / 意志 / 迅速） */
   speedCounts: SpeedThresholdCount[];
+  /** 效率達 115% / 110% / 105% 的符文數量 */
+  effCounts: EffThresholdCount[];
   /** 6 星符文效率 Top 100（全部與暴走 / 意志 / 迅速） */
   topEff: Record<TopEffKey, RuneEffEntry[]>;
   /** 遊戲符文分數 Top 100（全部星級） */
@@ -133,6 +142,12 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     return { threshold, all, sets };
   });
 
+  // 高效率符文：效率（含精煉與目前比重）達門檻的數量
+  const effCounts: EffThresholdCount[] = EFF_THRESHOLDS.map((threshold) => ({
+    threshold,
+    count: account.runes.filter((r) => r.eff >= threshold).length,
+  }));
+
   // 6 星符文效率排行（主屬性＋副屬性比重＋目前效率權重）
   const effPool: RuneEffEntry[] = account.runes
     .filter((r) => r.grade === 6)
@@ -170,6 +185,7 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     grades,
     slots,
     speedCounts,
+    effCounts,
     topEff,
     topScore,
     maxLevel6,
