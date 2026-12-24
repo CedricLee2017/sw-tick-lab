@@ -231,8 +231,8 @@ export function ArtifactTopTables({ artifacts }: { artifacts: Artifact[] }) {
       </div>
 
       <div
-        className="card-pad"
-        style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 14 }}
+        className="card-pad artifact-top-grid"
+        style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", gap: 14 }}
       >
         {rows.length === 0 ? (
           <div className="empty tiny" style={{ gridColumn: "1 / -1" }}>這個分組沒有神器資料</div>
