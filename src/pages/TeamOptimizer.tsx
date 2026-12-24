@@ -1106,6 +1106,13 @@ export default function TeamOptimizerPage() {
    * 後一位快 1 點，這樣才不會出現「Celestara 的下限比 Nicki 高 → 後面的先出手」。
    * team / upToOrder 有值時只處理指定隊伍、指定順序以前的成員（單隻套用時用）。
    */
+  /** 水瓜被動速度加成只計入佢嘅實際速度；對外用嚟計接速時要加返，換算返輸入欄位就要減返 */
+  const passiveSpdOf = (m: MemberDraft): number => {
+    if (templateOf(templateId).autoRule !== "chilling" || m.role !== "booster") return 0;
+    const v = viewOf(m.unitId);
+    return v && isChillingMaster(v.monster.id) ? CHILLING_PASSIVE_SPD : 0;
+  };
+
   const applyFollowFloors = (team?: number, upToOrder?: number) => {
     const next = members.map((m) => ({ ...m }));
     let changed = 0;
@@ -1119,10 +1126,11 @@ export default function TeamOptimizerPage() {
           if (!m || !v) return null;
           const lead = Math.max(0, m.leadPct ?? leadPcts[t] ?? 0);
           const isOpener = r.position === 0;
-          // 起手只有面板速度時，用它當「不要為了順序被調慢」的基準
+          const passiveSpd = passiveSpdOf(m);
+          // 起手只有面板速度時，用它當「不要為了順序被調慢」的基準（水瓜要計埋被動 +39）
           const current =
             isOpener && m.speedMode === "panel" && m.panelExtra > 0
-              ? v.base.spd + leadBonus(v.base.spd, lead) + m.panelExtra
+              ? v.base.spd + leadBonus(v.base.spd, lead) + m.panelExtra + passiveSpd
               : null;
           return {
             index: r.index,
@@ -1140,7 +1148,9 @@ export default function TeamOptimizerPage() {
         // 目標 Tick 模式是由 Tick 決定速度，不覆寫使用者的設定
         if (m.speedMode === "tick") return;
         const lead = Math.max(0, m.leadPct ?? leadPcts[t] ?? 0);
-        const panelExtra = Math.max(0, panelExtraFor(v.base.spd, speed, lead));
+        const passiveSpd = passiveSpdOf(m);
+        // 水瓜嘅目標速度已包含被動 +39，換算回「面板速度（額外）」時要扣返，否則會由 228 被改成 267／246
+        const panelExtra = Math.max(0, panelExtraFor(v.base.spd, Math.max(0, speed - passiveSpd), lead));
         if (m.panelExtra !== panelExtra || m.speedMode !== "panel") {
           next[i] = { ...m, speedMode: "panel", panelExtra };
           changed++;
