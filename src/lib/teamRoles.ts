@@ -316,6 +316,75 @@ export function autoAssignDancerRoles(args: {
   };
 }
 
+/**
+ * 「速隊長(保護)・水瓜・打手」專用自動配置：
+ *   1. 有速度隊長技的魔靈 → 速隊長（攻擊順序 3）。
+ *   2. Chilling（水瓜，master 20711）→ 增益／開場角色（攻擊順序 1）；沒有 Chilling 時
+ *      優先挑有全隊速度強化／提條技能、基礎速度最高者，最後才退回最高基速。
+ *   3. 剩下那隻 → 打手（攻擊順序 2）。
+ *   4. 水瓜只有全隊速度強化、沒有提條（boostPct = 0）；速隊長與打手都會吃到速度強化。
+ */
+export function autoAssignChillingRoles(args: {
+  units: RoleUnit[];
+  context: DeckContext;
+  skillData: SkillData | null;
+}): DancerRolesOutcome | null {
+  const { units, context, skillData } = args;
+  if (units.length !== 3) return null;
+  const leader = leaderOf(units, context);
+  const leaderIndex = leader?.index ?? null;
+  const others = units
+    .map((u, i) => ({ u, i }))
+    .filter(({ i }) => i !== leaderIndex);
+  const chilling = others.find(({ u }) => u.master === 20711);
+  const boosters = others
+    .filter(({ u }) => boosterBoostOf(skillData, u.master) != null)
+    .sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i);
+  const boosterPick =
+    chilling ??
+    boosters[0] ??
+    [...others].sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i)[0];
+  if (!boosterPick) return null;
+  const boosterIndex = boosterPick.i;
+
+  const remaining = units
+    .map((u, i) => ({ u, i }))
+    .filter(({ i }) => i !== leaderIndex && i !== boosterIndex)
+    .sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i);
+  const speedIndex = leaderIndex ?? remaining[0]?.i ?? null;
+  const dpsIndex = remaining.find(({ i }) => i !== speedIndex)?.i ?? remaining[0]?.i ?? null;
+
+  const roleOf = new Map<number, TeamRole>();
+  if (speedIndex != null) roleOf.set(speedIndex, "speed");
+  roleOf.set(boosterIndex, "booster");
+  if (dpsIndex != null && !roleOf.has(dpsIndex)) roleOf.set(dpsIndex, "dps");
+
+  const leaderSkill = leader ? SPD_LEADERS[String(leader.master)] : null;
+  const orderMap: Record<TeamRole, number> = { booster: 1, dps: 2, tank: 2, support: 2, speed: 3, free: 4 };
+  const assignments: RoleAssignment[] = [];
+  units.forEach((u, i) => {
+    const role = roleOf.get(i);
+    if (!role) return;
+    const applies = !!leaderSkill && spdLeaderApplies(leaderSkill, u.element, context);
+    assignments.push({
+      unitIndex: i,
+      role,
+      order: orderMap[role],
+      leadPct: leaderSkill && !applies ? 0 : null,
+    });
+  });
+  if (assignments.length !== units.length) return null;
+
+  return {
+    assignments,
+    leadPct: leader?.pct ?? 0,
+    leaderIndex,
+    boosterIndex,
+    boostPct: 0,
+    speedBuff: true,
+  };
+}
+
 /** 各角色的預設配裝（自動判定角色時直接套用） */
 export const ROLE_SETUPS: Record<TeamRole, RoleSetup> = {
   speed: {

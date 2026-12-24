@@ -18,8 +18,8 @@ import {
 import { deckTypeLabel } from "../lib/deckTypes";
 import { artifactSpeedBuffPct } from "../lib/artifacts";
 import { computeSkillDamage, loadSkillData, skillsForMonster, type DamageOptions, type Skill, type SkillData } from "../lib/damage";
-import { autoAssignDancerRoles, autoAssignRoles, boosterBoostOf, BUILTIN_ROLE_PRESETS, roleSetup, type BuiltinRolePreset, type RoleUnit } from "../lib/teamRoles";
-import { battleSpeedForPanelExtra, computeFollowPlan, leadBonus, mirrorTimeline, orderSafeFloorSpeeds, panelExtraFor } from "../lib/teamSpeed";
+import { autoAssignChillingRoles, autoAssignDancerRoles, autoAssignRoles, boosterBoostOf, BUILTIN_ROLE_PRESETS, roleSetup, type BuiltinRolePreset, type RoleUnit } from "../lib/teamRoles";
+import { battleSpeedForPanelExtra, computeFollowPlan, followSpeedAgainstOpponent, leadBonus, mirrorTimeline, orderSafeFloorSpeeds, panelExtraFor, speedBuffPct } from "../lib/teamSpeed";
 import {
   TEAM_ROLE_LABELS, roleObjective, runeSupply, teamSetsOf,
   type TeamBuild, type TeamMemberSpec, type TeamPlan, type TeamProgress, type TeamRequest, type TeamRole,
@@ -117,6 +117,8 @@ interface MemberDraft {
   /** 2 件套（第三組）；set4 = 0 時可用來組 3×2 */
   set2c: number;
   mains: Partial<Record<number, number>>;
+  /** 指定位置可接受的多個主屬性（例如 4 號暴擊率或體力%） */
+  mainAlts: Partial<Record<number, number[]>>;
   min: Partial<Record<StatKey, number>>;
   /** 數值上限（實戰數值；0 / 未設定 = 不限） */
   max: Partial<Record<StatKey, number>>;
@@ -207,6 +209,9 @@ function draftFromTemplate(t: TeamMemberTemplate, unitId = 0): MemberDraft {
     set2b: set4 ? 0 : twos[1]?.set ?? 0,
     set2c: set4 ? 0 : twos[2]?.set ?? 0,
     mains: { ...t.mains },
+    mainAlts: Object.fromEntries(
+      Object.entries(t.mainAlternatives ?? {}).map(([slot, arr]) => [slot, [...(arr ?? [])]]),
+    ),
     min: { ...t.min },
     max: {},
     tick: t.tick,
@@ -244,6 +249,7 @@ function blankMember(unitId = 0): MemberDraft {
     set2b: 0,
     set2c: 0,
     mains: {},
+    mainAlts: {},
     min: {},
     max: {},
     tick: 0,
@@ -714,6 +720,7 @@ export default function TeamOptimizerPage() {
         set2b: 0,
         set2c: 0,
         mains: { ...setup.mains },
+        mainAlts: {},
         min: { ...setup.min },
         max: {},
         tick: setup.tick,
@@ -765,17 +772,58 @@ export default function TeamOptimizerPage() {
     return { members: next, leadPct: outcome.leadPct };
   };
 
-  /** 依隊型決定要用一般自動角色或「水舞型」專用動態配置 */
+  /** 「速隊長(保護)・水瓜・打手」：動態分配速隊長／水瓜／打手，套用各自配置與速度強化 */
+  const withChillingRoles = (
+    drafts: MemberDraft[],
+    slots: TeamMemberTemplate[],
+    ctx: DeckContext,
+    skills: SkillData | null,
+  ): { members: MemberDraft[]; leadPct: number } | null => {
+    if (!summary || drafts.length !== 3 || drafts.some((d) => !d.unitId)) return null;
+    const units: RoleUnit[] = [];
+    for (const d of drafts) {
+      const v = viewOf(d.unitId);
+      if (!v) return null;
+      units.push({ master: v.monster.id, element: v.monster.el, baseSpd: v.base.spd });
+    }
+    const outcome = autoAssignChillingRoles({ units, context: ctx, skillData: skills });
+    if (!outcome) return null;
+    const byRole = new Map(slots.map((tm) => [tm.role, tm]));
+    const byIndex = new Map(outcome.assignments.map((a) => [a.unitIndex, a]));
+    const next = drafts.map((d, i) => {
+      const a = byIndex.get(i);
+      const tm = a ? byRole.get(a.role) : undefined;
+      if (!a || !tm) return d;
+      const base = draftFromTemplate(tm, d.unitId);
+      const isBooster = a.role === "booster";
+      return {
+        ...base,
+        unitId: d.unitId,
+        artifactPct: d.artifactPct,
+        includeRunes: d.includeRunes,
+        role: a.role,
+        presetId: undefined,
+        order: a.order,
+        leadPct: a.leadPct,
+        boostPct: isBooster ? 0 : outcome.boostPct,
+        speedBuff: isBooster ? false : outcome.speedBuff,
+      };
+    });
+    return { members: next, leadPct: outcome.leadPct };
+  };
+
+  /** 依隊型決定要用一般自動角色或專用動態配置 */
   const autoSetup = (
     t: TeamTemplate,
     drafts: MemberDraft[],
     slots: TeamMemberTemplate[],
     ctx: DeckContext,
     skills: SkillData | null,
-  ) =>
-    t.autoRule === "dancer"
-      ? withDancerRoles(drafts, slots, ctx, skills)
-      : withAutoRoles(drafts, ctx, slots.map((tm) => tm.role), skills);
+  ) => {
+    if (t.autoRule === "dancer") return withDancerRoles(drafts, slots, ctx, skills);
+    if (t.autoRule === "chilling") return withChillingRoles(drafts, slots, ctx, skills);
+    return withAutoRoles(drafts, ctx, slots.map((tm) => tm.role), skills);
+  };
 
   /** 通知列用的角色摘要（依出手順序） */
   const roleSummary = (list: MemberDraft[]) =>
@@ -855,20 +903,21 @@ export default function TeamOptimizerPage() {
     setPlan(null);
     setError(null);
     resetSequence(teams * s);
-    if (t.autoRule === "dancer") {
+    if (t.autoRule) {
       const missing = nextMembers
         .map((m, idx) => (m.unitId ? null : idx + 1))
         .filter((x): x is number => x != null);
+      const boosterWord = t.autoRule === "chilling" ? "水瓜" : "提條角";
       if (missing.length > 0) {
         notify(
-          `提醒：尚未選齊魔靈（缺第 ${missing.join("、")} 隻）。請先為三隻魔靈選角；選齊後會自動分配速隊長／提條／打手配置。`,
+          `提醒：尚未選齊魔靈（缺第 ${missing.join("、")} 隻）。請先為三隻魔靈選角；選齊後會自動分配速隊長／${boosterWord}／打手配置。`,
           "err",
         );
       } else {
         const booster = nextMembers.find((m) => m.role === "booster");
         const bv = booster ? viewOf(booster.unitId) : undefined;
         notify(
-          `已套用「水舞型提條打手」：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}。請在提條角「${bv ? unitLabel(bv.unit) : "提條"}」輸入面板速度，輸入後按「確認鏡象接速」。`,
+          `已套用「${t.name.replace(/^3 人 · /, "")}」：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}。請在${boosterWord}「${bv ? unitLabel(bv.unit) : boosterWord}」輸入面板速度，輸入後按「確認鏡象接速」。`,
         );
       }
     } else {
@@ -880,18 +929,18 @@ export default function TeamOptimizerPage() {
     }
   };
 
-  /** 水舞型：選好／更換魔靈後，自動依基速與技能重新分配速隊長／提條／打手 */
-  const dancerSigRef = useRef("");
+  /** 專用隊型（水舞型／水瓜型）：選好／更換魔靈後，自動重新分配角色與配置 */
+  const autoRuleSigRef = useRef("");
   useEffect(() => {
     const t = templateOf(templateId);
-    if (t.autoRule !== "dancer") {
-      dancerSigRef.current = "";
+    if (!t.autoRule) {
+      autoRuleSigRef.current = "";
       return;
     }
     if (!summary) return;
-    const sig = `${teams}:${size}:${skillData ? "s" : "n"}:` + members.map((m) => m.unitId).join("|");
-    if (sig === dancerSigRef.current) return;
-    dancerSigRef.current = sig;
+    const sig = `${t.autoRule}:${teams}:${size}:${skillData ? "s" : "n"}:` + members.map((m) => m.unitId).join("|");
+    if (sig === autoRuleSigRef.current) return;
+    autoRuleSigRef.current = sig;
     const slots = templateMembers(t, size);
     const next = members.map((m) => ({ ...m }));
     const nextLead = [...leadPcts];
@@ -900,7 +949,7 @@ export default function TeamOptimizerPage() {
       const start = team * size;
       const drafts = next.slice(start, start + size);
       if (drafts.length !== size || drafts.some((d) => !d.unitId)) continue;
-      const auto = withDancerRoles(drafts, slots, t.content, skillData);
+      const auto = autoSetup(t, drafts, slots, t.content, skillData);
       if (!auto) continue;
       auto.members.forEach((m, k) => {
         next[start + k] = m;
@@ -1145,6 +1194,7 @@ export default function TeamOptimizerPage() {
         const drifted = !!m.presetId && !("presetId" in patch) && PRESET_FIELDS.some((key) => key in patch);
         return {
           ...m,
+          ...("mains" in patch && !("mainAlts" in patch) ? { mainAlts: {} } : {}),
           ...patch,
           ...(drifted ? { presetId: undefined, title: TEAM_ROLE_LABELS[m.role] } : {}),
         };
@@ -1177,6 +1227,7 @@ export default function TeamOptimizerPage() {
       set2b: 0,
       set2c: 0,
       mains: { ...preset.mains },
+      mainAlts: {},
       min: { ...preset.min },
       max: {},
       panelExtraMax: 0,
@@ -1617,6 +1668,7 @@ export default function TeamOptimizerPage() {
     }
 
     // 搜尋目標一律依定位決定；焦點屬性則用來在候選之間排序
+    const autoRule = templateOf(templateId).autoRule;
     return {
       unitId: m.unitId,
       master: v.monster.id,
@@ -1628,6 +1680,10 @@ export default function TeamOptimizerPage() {
       order: m.order,
       sets,
       mains: m.mains,
+      mainAlternatives: m.mainAlts,
+      ...(autoRule === "chilling"
+        ? { strictSetup: true, speedShortfallFallback: m.role !== "booster" }
+        : {}),
       min,
       max,
       focus: m.focus,
@@ -2220,7 +2276,9 @@ export default function TeamOptimizerPage() {
   const tablePageStart = tablePageSafe * TABLE_PAGE_SIZE;
   const tablePageRows = tableRows.slice(tablePageStart, tablePageStart + TABLE_PAGE_SIZE);
 
-  const dancerTemplateActive = templateOf(templateId).autoRule === "dancer";
+  const autoTemplateRule = templateOf(templateId).autoRule;
+  const autoTemplateActive = !!autoTemplateRule;
+  const autoBoosterWord = autoTemplateRule === "chilling" ? "水瓜" : "提條角";
   const dancerMissing = members
     .map((m, idx) => (m.unitId ? null : idx + 1))
     .filter((x): x is number => x != null);
@@ -2229,9 +2287,38 @@ export default function TeamOptimizerPage() {
   const dancerBoosterNames = dancerBoosters
     .map((m) => {
       const v = viewOf(m.unitId);
-      return v ? unitLabel(v.unit) : "提條角";
+      return v ? unitLabel(v.unit) : autoBoosterWord;
     })
     .join("、");
+
+  /** 速度不足時：由最高面板速度反推需要多少「神器速度增加效果 +%」才能滿足鏡像接速 */
+  const artifactNeedForShortfall = (unitId: number, maxPanelSpd: number) => {
+    const idx = members.findIndex((m) => m.unitId === unitId);
+    if (idx < 0) return null;
+    const m = members[idx];
+    const team = Math.min(teams - 1, Math.floor(idx / size));
+    const row = followInfo[team]?.rows.find((r) => r.index === idx);
+    if (!row || row.targetTick == null) return null;
+    const openerRow = followInfo[team]?.rows.find((r) => r.position === 0);
+    const openerTick = openerRow?.effectiveTick ?? openerRow?.panelTick ?? 0;
+    const base = {
+      targetTick: row.targetTick,
+      ratePct: rta ? 1.5 : 7,
+      opponentSpeed: row.opponentSpeed,
+      boostPct: row.boostPct,
+      buffStartTick: openerTick,
+    };
+    const requiredAt0 = followSpeedAgainstOpponent({ ...base, buffPct: m.speedBuff ? speedBuffPct(true, 0) : 0 });
+    let pct: number | null = null;
+    for (let p = 0; p <= 1000; p++) {
+      const buffPct = m.speedBuff ? speedBuffPct(true, p) : 0;
+      if (maxPanelSpd + 1e-9 >= followSpeedAgainstOpponent({ ...base, buffPct })) {
+        pct = p;
+        break;
+      }
+    }
+    return { pct, targetTick: row.targetTick, requiredAt0 };
+  };
 
   /** 在表格／手機清單點選一組後，切換到該組的符文卡片並帶到結果頂部 */
   const openPlanCards = (index: number) => {
@@ -2362,20 +2449,20 @@ export default function TeamOptimizerPage() {
             </button>
           )}
         </div>
-        {dancerTemplateActive && (
+        {autoTemplateActive && (
           <div className={`team-dancer-hint ${dancerMissing.length > 0 || dancerNeedSpeed ? "warn" : "ok"}`}>
             <AlertTriangle size={14} />
             {dancerMissing.length > 0 ? (
               <span>
-                <b>使用提醒：</b>仲未選齊魔靈（第 {dancerMissing.join("、")} 隻未選）。請先為三隻魔靈選角；選齊後會自動分配速隊長／提條／打手配置。
+                <b>使用提醒：</b>仲未選齊魔靈（第 {dancerMissing.join("、")} 隻未選）。請先為三隻魔靈選角；選齊後會自動分配速隊長／{autoBoosterWord}／打手配置。
               </span>
             ) : dancerNeedSpeed ? (
               <span>
-                <b>使用提醒：</b>已自動分配角色！請在提條角{dancerBoosterNames ? `「${dancerBoosterNames}」` : ""}的「面板速度（額外）」輸入速度，輸入後按附近新增的「確認鏡象接速」自動設定另外兩隻的接速下限。
+                <b>使用提醒：</b>已自動分配角色！請在{autoBoosterWord}{dancerBoosterNames ? `「${dancerBoosterNames}」` : ""}的「面板速度（額外）」輸入速度，輸入後按附近新增的「確認鏡象接速」自動設定另外兩隻的接速下限。
               </span>
             ) : (
               <span>
-                <b>使用提醒：</b>已輸入提條角面板速度，可按提條角下方的「確認鏡象接速」自動套用另外兩隻的接速最低速度要求。
+                <b>使用提醒：</b>已輸入{autoBoosterWord}面板速度，可按{autoBoosterWord}下方的「確認鏡象接速」自動套用另外兩隻的接速最低速度要求。
               </span>
             )}
           </div>
@@ -2687,7 +2774,7 @@ export default function TeamOptimizerPage() {
                 )}
               </div>
 
-              {dancerTemplateActive && m.role === "booster" && m.speedMode !== "tick" && m.panelExtra > 0 && (
+              {autoTemplateActive && m.role === "booster" && m.speedMode !== "tick" && m.panelExtra > 0 && (
                 <div className="team-mirror-confirm">
                   <div className="tiny dim" style={{ lineHeight: 1.55 }}>
                     已輸入提條角面板速度 — 要自動把另外兩隻設成鏡像接速最低速度嗎？
@@ -2881,6 +2968,13 @@ export default function TeamOptimizerPage() {
                       3×2 可以只選 1～3 組，同一套裝也能重複選：例如 ①保護 ②意志 ③意志＝保護 ×2＋意志 ×4；三個都選保護＝保護 ×6。
                     </div>
                   )}
+                  {Object.entries(m.mainAlts)
+                    .filter(([, arr]) => (arr?.length ?? 0) > 1)
+                    .map(([slot, arr]) => (
+                      <div key={slot} className="tiny dim team-adv-note">
+                        {slot} 號主屬性可接受：{arr!.map((id) => MAIN_OPTIONS[Number(slot)]?.find((o) => o.v === id)?.label ?? `#${id}`).join(" 或 ")}（搜尋時自動選速度較快嘅組合）
+                      </div>
+                    ))}
                 </div>
                 )}
 
@@ -3603,6 +3697,35 @@ export default function TeamOptimizerPage() {
               {activePlan.notes.map((note, ni) => (
                 <div key={ni} className="tiny" style={{ lineHeight: 1.6 }}>• {note}</div>
               ))}
+            </div>
+          )}
+
+          {(activePlan.speedShortfall?.length ?? 0) > 0 && (
+            <div className="team-speed-shortfall">
+              <div className="row" style={{ gap: 5, alignItems: "center", fontWeight: 700 }}>
+                <AlertTriangle size={13} /> 速度不足提示（已保留指定套裝、2／4／6 主屬性與暴率下限，沒有改套裝或 246）
+              </div>
+              {activePlan.speedShortfall!.map((sf) => {
+                const pm = activePlan.members.find((m) => m.unitId === sf.unitId);
+                const label = sf.label ?? (pm ? nameOf(pm.unitId, pm.master) : `#${sf.unitId}`);
+                const need = artifactNeedForShortfall(sf.unitId, sf.maxPanelSpd);
+                const req = need ? need.requiredAt0 : sf.requiredBattleSpd;
+                const tickText = need?.targetTick != null ? `T${need.targetTick}` : "";
+                return (
+                  <div key={sf.unitId} className="team-speed-shortfall-row">
+                    <b>{label}</b>：最高面板速度 <b className="gold">{Math.round(sf.maxPanelSpd)}</b>
+                    <span className="dim">（戰鬥速度 {Math.round(sf.maxBattleSpd)}）</span>
+                    ，原本接速要求 <b>{Math.round(req)}</b>{tickText ? `（${tickText}）` : ""} →{" "}
+                    {need?.pct != null ? (
+                      <>
+                        需要神器速度增加效果（效果 206）<b className="gold">≥ +{need.pct}%</b>
+                      </>
+                    ) : (
+                      <>需要神器速度增加效果超過 +1000%</>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 

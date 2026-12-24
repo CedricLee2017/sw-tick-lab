@@ -69,6 +69,12 @@ export interface TeamMemberSpec {
   sets: { set: number; count: number }[];
   /** 2 / 4 / 6 號主屬性 type id */
   mains: Partial<Record<number, number>>;
+  /** 指定位置可接受的多個主屬性 type id（例如 4 號同時接受暴擊率或體力%） */
+  mainAlternatives?: Partial<Record<number, number[]>>;
+  /** 禁止放寬套裝與主屬性（找不到時直接當作不可行，不改用其他套裝／246） */
+  strictSetup?: boolean;
+  /** 只用指定套裝／主屬性／下限但達不到速度下限時，改用最高速度組合並回報最高速度 */
+  speedShortfallFallback?: boolean;
   /** 數值下限（實戰數值；速度下限請直接給 min.spd） */
   min: Partial<Record<StatKey, number>>;
   /** 數值上限（實戰數值；速度上限請直接給 max.spd） */
@@ -154,8 +160,21 @@ export interface TeamBuild {
   skillName?: string;
 }
 
+export interface SpeedShortfall {
+  unitId: number;
+  label?: string;
+  /** 在指定套裝／主屬性／其他下限下可達到的最高面板速度 */
+  maxPanelSpd: number;
+  /** 對應的戰鬥速度 */
+  maxBattleSpd: number;
+  /** 原本要求的戰鬥速度下限 */
+  requiredBattleSpd: number;
+}
+
 export interface TeamPlan {
   members: TeamBuild[];
+  /** 指定套裝／主屬性不變，但速度達不到下限而成績以最高速度組合計算的成員 */
+  speedShortfall?: SpeedShortfall[];
   teamScore: number;
   /** 平均符文效率 */
   totalEff: number;
@@ -240,6 +259,10 @@ interface SearchOverride {
   maxSpd?: number;
   /** 覆寫每格候選符文數（找不到時加大候選池重試） */
   pool?: number;
+  /** 覆寫搜尋目標（最高速度探測用） */
+  objective?: OptObjective;
+  /** 暫時移除速度下限（只用於速度不足時的最高速度探測） */
+  ignoreMinSpd?: boolean;
 }
 
 function searchOnce(
@@ -249,12 +272,12 @@ function searchOnce(
   k: number,
   over: SearchOverride = {},
 ): SearchResult {
-  const objective: OptObjective = spec.skillObjective
-    ? "skill"
-    : (spec.objective ?? roleObjective(spec.role));
+  const objective: OptObjective =
+    over.objective ?? (spec.skillObjective ? "skill" : (spec.objective ?? roleObjective(spec.role)));
   const sets = over.sets ?? spec.sets;
   // 攻擊順序的速度限制：下限沿用使用者設定，上限只在需要壓速度時加上
   const min = { ...spec.min };
+  if (over.ignoreMinSpd) delete min.spd;
   if (over.minSpd != null) min.spd = Math.max(min.spd ?? 0, over.minSpd);
   const max: Partial<Record<StatKey, number>> = { ...spec.max };
   if (over.maxSpd != null) {
@@ -274,6 +297,7 @@ function searchOnce(
     rta: req.rta,
     maxNodes: req.maxNodesPerSearch ?? 4_000_000,
     mainFilters: over.mains ?? spec.mains,
+    mainAlternatives: over.mains ? {} : (spec.mainAlternatives ?? {}),
     relaxSub: over.relaxSub ?? req.relaxSub,
     intangible: req.intangible,
     focus: normalizeFocus(spec.focus),
@@ -282,7 +306,7 @@ function searchOnce(
     lockedRunes: req.lockedRunes,
     topK: Math.max(1, Math.round(k)),
     objective,
-    skillObjective: spec.skillObjective,
+    skillObjective: over.objective ? undefined : spec.skillObjective,
   };
   const res = optimize(optReq);
   return {
@@ -438,6 +462,8 @@ export function optimizeTeam(
   const overrideIdx: number[] = [];
   /** 顯示用：哪些魔靈因為符文庫不足而放寬了條件 */
   const notes: string[] = [];
+  /** 指定套裝／主屬性不變但速度不足、改用最高速度組合的成員 */
+  const speedShortfall: SpeedShortfall[] = [];
   let nodes = 0;
   let truncated = false;
   /** 這一輪有幾組候選因為攻擊順序被排除（用來判斷失敗原因） */
@@ -466,7 +492,9 @@ export function optimizeTeam(
 
   /** 從指定階梯開始往下試，直到找到候選為止（maxIdx 可限制最多放寬到哪一階） */
   const runLadder = (i: number, exclude: number[], k: number, startAt = 0, extra: SearchOverride = {}, maxIdx = ladder.length - 1) => {
-    const ceiling = Math.max(0, Math.min(ladder.length - 1, maxIdx));
+    // strictSetup：永不放寬主屬性／套裝，只嘗試第 0 階
+    const allowedMax = members[i].strictSetup ? 0 : maxIdx;
+    const ceiling = Math.max(0, Math.min(ladder.length - 1, allowedMax));
     let idx = Math.max(0, Math.min(ceiling, startAt));
     const tryLevel = (level: number) => {
       const over = { ...ladder[level].over, ...extra };
@@ -523,7 +551,25 @@ export function optimizeTeam(
 
   for (let i = 0; i < n; i++) {
     onProgress?.({ stage: "candidates", member: i, total: n });
-    const { r, idx } = runLadder(i, [], firstK);
+    let { r, idx } = runLadder(i, [], firstK);
+    // 指定套裝／246／暴率等下限都保留，只是速度下限達不到：
+    // 不改套裝或主屬性，改用同一批條件下「最高速度」的組合，並記下最高速度供神器速度強化計算。
+    if (members[i].strictSetup && members[i].speedShortfallFallback && r.builds.length === 0) {
+      const probe = runLadder(i, [], firstK, 0, { objective: "spd", ignoreMinSpd: true }, 0);
+      if (probe.r.builds.length > 0) {
+        r = probe.r;
+        idx = 0;
+        const maxPanelSpd = Math.max(...r.builds.map((b) => b.stats.panelSpd ?? b.stats.spd));
+        const maxBattleSpd = Math.max(...r.builds.map((b) => b.stats.spd));
+        speedShortfall.push({
+          unitId: members[i].unitId,
+          label: members[i].label,
+          maxPanelSpd,
+          maxBattleSpd,
+          requiredBattleSpd: members[i].min.spd ?? 0,
+        });
+      }
+    }
     overrideIdx.push(idx);
     firstLists.push(r.builds);
     if (idx > 0 && r.builds.length > 0) {
@@ -804,6 +850,7 @@ export function optimizeTeam(
           ok: true,
           plan: {
             ...toPlan(repaired, members),
+            speedShortfall,
             alternatives: [],
             nodes,
             searchMs: Date.now() - t0,
@@ -938,12 +985,13 @@ export function optimizeTeam(
   }
 
   const elapsed = Date.now() - t0;
-  const plans = unique.slice(0, altCount).map((st) => toPlan(st, members));
+  const plans = unique.slice(0, altCount).map((st) => ({ ...toPlan(st, members), speedShortfall }));
   const top = plans[0];
   if (!top) return { ok: false, error: "找不到可行的隊伍配置" };
 
   const alternatives = plans.slice(1).map((p) => ({
     ...p,
+    speedShortfall,
     nodes,
     searchMs: elapsed,
     truncated,
@@ -955,6 +1003,7 @@ export function optimizeTeam(
     ok: true,
     plan: {
       ...top,
+      speedShortfall,
       alternatives,
       nodes,
       searchMs: elapsed,

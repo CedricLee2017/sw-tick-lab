@@ -57,7 +57,7 @@ const {
   planRtaCombos, planToResults,
   planWorldBossUpgrade, worldBossPower, WB_DAILY_PER_POWER,
   TEAM_TEMPLATES, templateMembers, teamTemplateOf, roleObjective, objectiveOf,
-  autoAssignRoles, autoAssignDancerRoles, roleSetup, hasAtbBoost,
+  autoAssignRoles, autoAssignDancerRoles, autoAssignChillingRoles, roleSetup, hasAtbBoost,
   deckSetupFromRunes, normalizeRequiredSets, mergeLibrary,
   analyzeSiege, createSiegeState, createSiegeTowers, siegeScoreIncrement, siegeSecondsToWin,
   formatSiegeDuration, importSiegeJSON, exportSiegeJSON, SIEGE_MAP_VERSION,
@@ -2323,6 +2323,54 @@ check("水舞型提條打手：自動分配速隊長／提條／打手與提條 
   assert.equal(out.assignments[1].order, 1, "提條角攻擊順序 1");
   assert.equal(out.boostPct, 15, "另外兩隻應帶入 15% 提條");
   assert.equal(out.speedBuff, true, "另外兩隻應帶入速度強化");
+});
+
+check("速隊長(保護)・水瓜・打手：自動分配角色、配置與 4 號主屬性二選一", () => {
+  const t = teamTemplateOf("chilling-shield-dps");
+  assert.equal(t.autoRule, "chilling");
+  const slots = templateMembers(t, 3);
+  assert.deepEqual(slots.map((m) => m.role), ["speed", "booster", "dps"]);
+  assert.deepEqual([slots[0].sets[0].set, slots[0].sets[1].set, slots[0].mains[4]], [3, 16, 2], "速隊長＝迅速保護、體%");
+  assert.deepEqual([slots[1].sets[0].set, slots[1].sets[1].set, slots[1].mains[6]], [3, 15, 2], "水瓜＝迅速意志、6 號體%");
+  assert.deepEqual(slots[1].mainAlternatives?.[4], [9, 2], "水瓜 4 號主屬性＝暴擊率或體力%");
+  assert.deepEqual([slots[2].sets[0].set, slots[2].sets[1].set, slots[2].min.cr], [3, 4, 70], "打手＝迅刀、暴率下限 70%");
+  assert.deepEqual(slots[2].focus.map((f) => f.key), ["spd", "cr", "cd", "atk"]);
+
+  // 水舞（速度隊長）／Chilling（水瓜）／風武士（打手）
+  const units = [
+    { master: 18301, element: 1, baseSpd: 100 },
+    { master: 20711, element: 1, baseSpd: 101 },
+    { master: 16903, element: 3, baseSpd: 102 },
+  ];
+  const out = autoAssignChillingRoles({ units, context: "guild", skillData: SKILLS });
+  assert.ok(out);
+  assert.equal(out.leaderIndex, 0);
+  assert.equal(out.boosterIndex, 1, "Chilling 應成為水瓜");
+  assert.deepEqual(out.assignments.map((a) => a.role), ["speed", "booster", "dps"]);
+  assert.deepEqual(out.assignments.map((a) => a.order), [3, 1, 2]);
+  assert.equal(out.boostPct, 0, "水瓜沒有提條 %");
+  assert.equal(out.speedBuff, true, "速隊長與打手有速度強化");
+});
+
+check("速度不足：保留指定套裝／主屬性，改用最高速度並回報最高速度", () => {
+  const out = optimizeTeam(
+    teamReq(1, {
+      members: [
+        mkTeamMember(900, {
+          sets: [{ set: 3, count: 4 }, { set: 15, count: 2 }],
+          min: { spd: 9999 },
+          strictSetup: true,
+          speedShortfallFallback: true,
+        }),
+      ],
+    }),
+  );
+  const plan = planOf(out);
+  assert.equal(plan.members[0].sets[3], 4, "應保留迅速 ×4");
+  assert.equal(plan.members[0].sets[15], 2, "應保留意志 ×2");
+  assert.equal(plan.speedShortfall?.length, 1, "應回報 1 個速度不足成員");
+  assert.ok(plan.speedShortfall[0].maxPanelSpd > 0, "應有最高面板速度");
+  assert.equal(plan.speedShortfall[0].requiredBattleSpd, 9999);
 });
 
 check("一鍵配隊：角色預設配裝", () => {

@@ -12,6 +12,8 @@ export interface TeamMemberTemplate {
   weight: number;
   sets: { set: number; count: number }[];
   mains: Partial<Record<number, number>>;
+  /** 指定位置可接受的多個主屬性 type id（例如 4 號同時接受暴擊率或體力%） */
+  mainAlternatives?: Partial<Record<number, number[]>>;
   min: Partial<Record<StatKey, number>>;
   /** 目標 Tick；0 = 不限 */
   tick: number;
@@ -42,8 +44,8 @@ export interface TeamTemplate {
   size: 3 | 4 | 5;
   content: DeckContext;
   members: TeamMemberTemplate[];
-  /** 特殊自動配置規則：dancer = 水舞型提條打手（速隊長＋提條＋打手動態分配） */
-  autoRule?: "dancer";
+  /** 特殊自動配置規則：dancer = 水舞型提條打手；chilling = 速隊長(保護)・水瓜・打手 */
+  autoRule?: "dancer" | "chilling";
 }
 
 const SPEED_MAIN = { 2: 8 }; // 2 號速度
@@ -184,6 +186,57 @@ const DANCER_DPS: TeamMemberTemplate = {
   order: 2,
 };
 
+/** 速隊長(保護)・水瓜・打手：速隊長＝迅速＋保護，速／體%／體%，攻擊順序 3 */
+const CHILLING_LEADER: TeamMemberTemplate = {
+  role: "speed",
+  title: "速隊長",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }, { set: 16, count: 2 }],
+  mains: { 2: 8, 4: 2, 6: 2 },
+  min: {},
+  tick: 0,
+  focus: [
+    { key: "spd", weight: 10 },
+    { key: "hp", weight: 6 },
+  ],
+  speedMode: "panel",
+  order: 3,
+};
+
+/** 水瓜（Chilling）＝迅速＋意志，速／（暴擊率或體力%）／體力%，攻擊順序 1 */
+const CHILLING_BOOSTER: TeamMemberTemplate = {
+  role: "booster",
+  title: "水瓜",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }, { set: 15, count: 2 }],
+  mains: { 2: 8, 4: 9, 6: 2 },
+  mainAlternatives: { 4: [9, 2] },
+  min: {},
+  tick: 0,
+  focus: [{ key: "spd", weight: 10 }],
+  speedMode: "panel",
+  order: 1,
+};
+
+/** 打手＝迅速＋刀刃，速／爆傷／攻擊%，暴率下限 70%，Focus 速爆率爆傷攻擊，傷害最大化 */
+const CHILLING_DPS: TeamMemberTemplate = {
+  role: "dps",
+  title: "打手",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }, { set: 4, count: 2 }],
+  mains: { 2: 8, 4: 10, 6: 4 },
+  min: { cr: 70 },
+  tick: 0,
+  focus: [
+    { key: "spd", weight: 10 },
+    { key: "cr", weight: 10 },
+    { key: "cd", weight: 10 },
+    { key: "atk", weight: 10 },
+  ],
+  speedMode: "panel",
+  order: 2,
+};
+
 const EMPTY: TeamMemberTemplate = {
   role: "support",
   title: "自訂",
@@ -217,6 +270,15 @@ export const TEAM_TEMPLATES: TeamTemplate[] = [
     content: "guild",
     autoRule: "dancer",
     members: [DANCER_LEADER, DANCER_BOOSTER, DANCER_DPS],
+  },
+  {
+    id: "chilling-shield-dps",
+    name: "3 人 · 速隊長(保護)・水瓜・打手",
+    desc: "速隊長（保護）＋水瓜 Chilling（迅速意志，4 號主屬性暴擊率或體力% 二選一，較快者優先）＋迅刀打手（暴率下限 70%、傷害最大化）。速隊長與打手都有速度強化；輸入水瓜面板速度後可按「確認鏡象接速」。若速度不足，會保留套裝與 246 主屬性，顯示最高速度及所需神器速度增加效果 +%。",
+    size: 3,
+    content: "guild",
+    autoRule: "chilling",
+    members: [CHILLING_LEADER, CHILLING_BOOSTER, CHILLING_DPS],
   },
   {
     id: "siege-tank",
