@@ -3214,3 +3214,18 @@ p { margin: 0; }
   .overview-stat-table thead th { font-size: 10px; letter-spacing: 0; }
   .overview-col { width: 100%; }
 }
+
+/* ── 一鍵配隊：水舞型提條打手「確認鏡像接速」 ── */
+.team-mirror-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(242, 198, 92, .35);
+  border-radius: 9px;
+  background: rgba(242, 198, 92, .07);
+}
+.team-mirror-confirm .btn { white-space: nowrap; }

@@ -18,7 +18,7 @@ import {
 import { deckTypeLabel } from "../lib/deckTypes";
 import { artifactSpeedBuffPct } from "../lib/artifacts";
 import { computeSkillDamage, loadSkillData, skillsForMonster, type DamageOptions, type Skill, type SkillData } from "../lib/damage";
-import { autoAssignRoles, boosterBoostOf, BUILTIN_ROLE_PRESETS, roleSetup, type BuiltinRolePreset, type RoleUnit } from "../lib/teamRoles";
+import { autoAssignDancerRoles, autoAssignRoles, boosterBoostOf, BUILTIN_ROLE_PRESETS, roleSetup, type BuiltinRolePreset, type RoleUnit } from "../lib/teamRoles";
 import { battleSpeedForPanelExtra, computeFollowPlan, leadBonus, mirrorTimeline, orderSafeFloorSpeeds, panelExtraFor } from "../lib/teamSpeed";
 import {
   TEAM_ROLE_LABELS, roleObjective, runeSupply, teamSetsOf,
@@ -725,6 +725,58 @@ export default function TeamOptimizerPage() {
     return { members: next, leadPct: outcome.leadPct };
   };
 
+  /** 「水舞型提條打手」：依選好的三隻魔靈動態分配速隊長／提條／打手，並套用各自配置 */
+  const withDancerRoles = (
+    drafts: MemberDraft[],
+    slots: TeamMemberTemplate[],
+    ctx: DeckContext,
+    skills: SkillData | null,
+  ): { members: MemberDraft[]; leadPct: number } | null => {
+    if (!summary || drafts.length !== 3 || drafts.some((d) => !d.unitId)) return null;
+    const units: RoleUnit[] = [];
+    for (const d of drafts) {
+      const v = viewOf(d.unitId);
+      if (!v) return null;
+      units.push({ master: v.monster.id, element: v.monster.el, baseSpd: v.base.spd });
+    }
+    const outcome = autoAssignDancerRoles({ units, context: ctx, skillData: skills });
+    if (!outcome) return null;
+    const byRole = new Map(slots.map((tm) => [tm.role, tm]));
+    const byIndex = new Map(outcome.assignments.map((a) => [a.unitIndex, a]));
+    const next = drafts.map((d, i) => {
+      const a = byIndex.get(i);
+      const tm = a ? byRole.get(a.role) : undefined;
+      if (!a || !tm) return d;
+      const base = draftFromTemplate(tm, d.unitId);
+      const isBooster = a.role === "booster";
+      return {
+        ...base,
+        unitId: d.unitId,
+        artifactPct: d.artifactPct,
+        includeRunes: d.includeRunes,
+        role: a.role,
+        presetId: undefined,
+        order: a.order,
+        leadPct: a.leadPct,
+        boostPct: isBooster ? 0 : outcome.boostPct,
+        speedBuff: isBooster ? false : outcome.speedBuff,
+      };
+    });
+    return { members: next, leadPct: outcome.leadPct };
+  };
+
+  /** 依隊型決定要用一般自動角色或「水舞型」專用動態配置 */
+  const autoSetup = (
+    t: TeamTemplate,
+    drafts: MemberDraft[],
+    slots: TeamMemberTemplate[],
+    ctx: DeckContext,
+    skills: SkillData | null,
+  ) =>
+    t.autoRule === "dancer"
+      ? withDancerRoles(drafts, slots, ctx, skills)
+      : withAutoRoles(drafts, ctx, slots.map((tm) => tm.role), skills);
+
   /** 通知列用的角色摘要（依出手順序） */
   const roleSummary = (list: MemberDraft[]) =>
     [...list]
@@ -786,7 +838,7 @@ export default function TeamOptimizerPage() {
         }
         return d;
       });
-      const auto = withAutoRoles(drafts, t.content, slots.map((tm) => tm.role), skills);
+      const auto = autoSetup(t, drafts, slots, t.content, skills);
       if (auto) {
         nextMembers.push(...auto.members.map((m, k) => (isCustom ? mergeCustomMember(m, drafts[k]) : m)));
         nextLead[team] = auto.leadPct;
@@ -809,6 +861,41 @@ export default function TeamOptimizerPage() {
         : `已依技能安排定位：${roleSummary(nextMembers)}${nextLead[0] > 0 ? `（速度隊長技 +${nextLead[0]}%）` : ""}`,
     );
   };
+
+  /** 水舞型：選好／更換魔靈後，自動依基速與技能重新分配速隊長／提條／打手 */
+  const dancerSigRef = useRef("");
+  useEffect(() => {
+    const t = templateOf(templateId);
+    if (t.autoRule !== "dancer") {
+      dancerSigRef.current = "";
+      return;
+    }
+    if (!summary) return;
+    const sig = `${teams}:${size}:${skillData ? "s" : "n"}:` + members.map((m) => m.unitId).join("|");
+    if (sig === dancerSigRef.current) return;
+    dancerSigRef.current = sig;
+    const slots = templateMembers(t, size);
+    const next = members.map((m) => ({ ...m }));
+    const nextLead = [...leadPcts];
+    let any = false;
+    for (let team = 0; team < teams; team++) {
+      const start = team * size;
+      const drafts = next.slice(start, start + size);
+      if (drafts.length !== size || drafts.some((d) => !d.unitId)) continue;
+      const auto = withDancerRoles(drafts, slots, t.content, skillData);
+      if (!auto) continue;
+      auto.members.forEach((m, k) => {
+        next[start + k] = m;
+      });
+      nextLead[team] = auto.leadPct;
+      any = true;
+    }
+    if (!any) return;
+    setMembers(next);
+    setLeadPcts(nextLead);
+    setPlan(null);
+    resetSequence();
+  }, [members, teams, size, templateId, skillData, summary, leadPcts]);
 
   /** 改變隊數 / 每隊人數：保留每一隊已選的魔靈，不足的用隊型預設補滿 */
   const changeShape = (nextTeams: TeamCount, nextSize: Size) => {
@@ -841,7 +928,9 @@ export default function TeamOptimizerPage() {
       return notify(`第 ${team + 1} 隊還有位置未選擇魔靈`, "err");
     }
     const skills = await ensureSkills();
-    const auto = withAutoRoles(drafts, content, drafts.map((m) => m.role), skills);
+    const t = templateOf(templateId);
+    const slots = templateMembers(t, size);
+    const auto = autoSetup(t, drafts, slots, content, skills);
     if (!auto) return notify("這個隊型沒有速隊長或提條，無法自動安排定位", "err");
     setMembers((prev) => prev.map((m, i) => (i >= start && i < start + size ? auto.members[i - start] : m)));
     setLeadPcts((prev) => prev.map((p, k) => (k === team ? auto.leadPct : p)));
@@ -899,7 +988,7 @@ export default function TeamOptimizerPage() {
     // 類型 0 是工具自己的自訂配隊，沒有內容資訊，保留目前選擇
     const ctx = d.type === 0 ? content : deckContext(d.type);
     const skills = await ensureSkills();
-    const auto = withAutoRoles(next, ctx, slots.map((tm) => tm.role), skills);
+    const auto = autoSetup(t, next, slots, ctx, skills);
     const leadPct = auto?.leadPct ?? 0;
 
     const finalMembers = (auto ? auto.members : next).map((m, i) => {
@@ -2113,6 +2202,8 @@ export default function TeamOptimizerPage() {
   const tablePageStart = tablePageSafe * TABLE_PAGE_SIZE;
   const tablePageRows = tableRows.slice(tablePageStart, tablePageStart + TABLE_PAGE_SIZE);
 
+  const dancerTemplateActive = templateOf(templateId).autoRule === "dancer";
+
   /** 在表格／手機清單點選一組後，切換到該組的符文卡片並帶到結果頂部 */
   const openPlanCards = (index: number) => {
     setAltIndex(index);
@@ -2548,6 +2639,30 @@ export default function TeamOptimizerPage() {
                   </label>
                 )}
               </div>
+
+              {dancerTemplateActive && m.role === "booster" && m.speedMode !== "tick" && m.panelExtra > 0 && (
+                <div className="team-mirror-confirm">
+                  <div className="tiny dim" style={{ lineHeight: 1.55 }}>
+                    已輸入提條角面板速度 — 要自動把另外兩隻設成鏡像接速最低速度嗎？
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      const changed = applyFollowFloors(teamIndex);
+                      notify(
+                        changed > 0
+                          ? `已確認鏡像接速：另外 ${changed} 隻已設好接速最低速度要求`
+                          : "目前速度已符合鏡像接速要求",
+                        changed > 0 ? "ok" : "err",
+                      );
+                    }}
+                    title="以鏡像對手（同速的防守提條角）計算，把另外兩隻的面板速度設成不會被插隊的最低要求"
+                  >
+                    <Gauge size={13} /> 確認鏡象接速
+                  </button>
+                </div>
+              )}
 
               <details className="team-advanced">
                 <summary>進階調整{advAreas > 0 ? `（已設定 ${advAreas} 區）` : ""}</summary>

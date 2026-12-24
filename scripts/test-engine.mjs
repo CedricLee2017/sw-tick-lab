@@ -57,7 +57,7 @@ const {
   planRtaCombos, planToResults,
   planWorldBossUpgrade, worldBossPower, WB_DAILY_PER_POWER,
   TEAM_TEMPLATES, templateMembers, teamTemplateOf, roleObjective, objectiveOf,
-  autoAssignRoles, roleSetup, hasAtbBoost,
+  autoAssignRoles, autoAssignDancerRoles, roleSetup, hasAtbBoost,
   deckSetupFromRunes, normalizeRequiredSets, mergeLibrary,
   analyzeSiege, createSiegeState, createSiegeTowers, siegeScoreIncrement, siegeSecondsToWin,
   formatSiegeDuration, importSiegeJSON, exportSiegeJSON, SIEGE_MAP_VERSION,
@@ -2294,6 +2294,35 @@ check("一鍵配隊：依技能自動判定角色與出手順序", () => {
   const freeOut = autoAssignRoles({ units, slots: ["speed", "booster", "free"], context: "guild", skillData: SKILLS });
   assert.ok(freeOut);
   assert.ok(freeOut.assignments.every((a) => a.role !== "free"), "自由不會被自動指派");
+});
+
+check("水舞型提條打手：自動分配速隊長／提條／打手與提條 15%＋速度強化", () => {
+  const t = teamTemplateOf("sky-dancer-booster-dps");
+  assert.equal(t.autoRule, "dancer");
+  assert.equal(t.content, "guild");
+  const slots = templateMembers(t, 3);
+  assert.deepEqual(slots.map((m) => m.role), ["speed", "booster", "dps"]);
+  assert.deepEqual([slots[0].sets[0].set, slots[0].sets[1].set, slots[0].mains[2], slots[0].mains[4], slots[0].mains[6]], [3, 15, 8, 10, 4], "速隊長＝迅速意志、速爆傷攻");
+  assert.deepEqual(slots[0].focus.map((f) => f.key), ["hp", "atk", "cd", "spd"]);
+  assert.deepEqual([slots[1].sets.length, slots[1].mains[2], slots[1].mains[4], slots[1].mains[6]], [1, 8, 2, 2], "提條＝迅速＋雜符、速體體");
+  assert.deepEqual([slots[2].sets[0].set, slots[2].sets[1].set, slots[2].mains[2], slots[2].mains[4], slots[2].mains[6], slots[2].min.cr], [3, 4, 8, 10, 4, 100], "打手＝迅刀、速爆傷攻、百爆");
+  assert.deepEqual(slots[2].focus.map((f) => f.key), ["atk", "cr", "cd", "spd"]);
+
+  // 水舞（水天空舞女，據點戰 28% 速隊長）／光狼人（全隊速度強化）／風武士（打手）
+  const units = [
+    { master: 18301, element: 1, baseSpd: 100 },
+    { master: 14004, element: 4, baseSpd: 99 },
+    { master: 16903, element: 3, baseSpd: 102 },
+  ];
+  const out = autoAssignDancerRoles({ units, context: "guild", skillData: SKILLS });
+  assert.ok(out);
+  assert.equal(out.leadPct, 28, "應自動帶入 28% 速度隊長技");
+  assert.equal(out.leaderIndex, 0);
+  assert.equal(out.boosterIndex, 1, "光狼人有全隊速度強化技能，應成為提條角");
+  assert.deepEqual(out.assignments.map((a) => a.role), ["speed", "booster", "dps"]);
+  assert.equal(out.assignments[1].order, 1, "提條角攻擊順序 1");
+  assert.equal(out.boostPct, 15, "另外兩隻應帶入 15% 提條");
+  assert.equal(out.speedBuff, true, "另外兩隻應帶入速度強化");
 });
 
 check("一鍵配隊：角色預設配裝", () => {

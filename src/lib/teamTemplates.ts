@@ -42,6 +42,8 @@ export interface TeamTemplate {
   size: 3 | 4 | 5;
   content: DeckContext;
   members: TeamMemberTemplate[];
+  /** 特殊自動配置規則：dancer = 水舞型提條打手（速隊長＋提條＋打手動態分配） */
+  autoRule?: "dancer";
 }
 
 const SPEED_MAIN = { 2: 8 }; // 2 號速度
@@ -130,6 +132,58 @@ const SUPPORT: TeamMemberTemplate = {
   ],
 };
 
+/** 水舞型提條打手：速隊長（水舞）＝迅速＋意志，速／爆傷／攻擊，Focus 體攻爆傷速度 */
+const DANCER_LEADER: TeamMemberTemplate = {
+  role: "speed",
+  title: "速隊長",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }, { set: 15, count: 2 }],
+  mains: { 2: 8, 4: 10, 6: 4 },
+  min: {},
+  tick: 0,
+  focus: [
+    { key: "hp", weight: 6 },
+    { key: "atk", weight: 6 },
+    { key: "cd", weight: 6 },
+    { key: "spd", weight: 6 },
+  ],
+  speedMode: "panel",
+  order: 3,
+};
+
+/** 提條角（最高基速／光狼人）＝迅速＋雜符，速／體%／體% */
+const DANCER_BOOSTER: TeamMemberTemplate = {
+  role: "booster",
+  title: "提條",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }],
+  mains: { 2: 8, 4: 2, 6: 2 },
+  min: {},
+  tick: 0,
+  focus: [{ key: "spd", weight: 10 }],
+  speedMode: "panel",
+  order: 1,
+};
+
+/** 打手（例如風武士）＝迅速＋刀刃，速／爆傷／攻擊%，爆率下限 100%，Focus 攻爆率爆傷速度，傷害最大化 */
+const DANCER_DPS: TeamMemberTemplate = {
+  role: "dps",
+  title: "打手",
+  weight: 10,
+  sets: [{ set: 3, count: 4 }, { set: 4, count: 2 }],
+  mains: { 2: 8, 4: 10, 6: 4 },
+  min: { cr: 100 },
+  tick: 0,
+  focus: [
+    { key: "atk", weight: 10 },
+    { key: "cr", weight: 10 },
+    { key: "cd", weight: 10 },
+    { key: "spd", weight: 8 },
+  ],
+  speedMode: "panel",
+  order: 2,
+};
+
 const EMPTY: TeamMemberTemplate = {
   role: "support",
   title: "自訂",
@@ -154,6 +208,15 @@ export const TEAM_TEMPLATES: TeamTemplate[] = [
       { ...BOOSTER, order: 1 },
       { ...DPS_VIOLENT, order: 2 },
     ],
+  },
+  {
+    id: "sky-dancer-booster-dps",
+    name: "3 人 · 水舞型提條打手",
+    desc: "水舞型速隊長（自動帶入速度隊長技，例如據點戰 28%）＋最高基速的提條角（如光狼人，自動給隊友 15% 提條＋速度強化）＋迅刀打手。輸入提條角面板速度後，可按附近「確認鏡象接速」自動套用另外兩隻的接速下限。",
+    size: 3,
+    content: "guild",
+    autoRule: "dancer",
+    members: [DANCER_LEADER, DANCER_BOOSTER, DANCER_DPS],
   },
   {
     id: "siege-tank",

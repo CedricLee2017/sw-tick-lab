@@ -239,6 +239,83 @@ export function autoAssignRoles(args: {
   };
 }
 
+export interface DancerRolesOutcome extends RoleOutcome {
+  /** 提條角提供給另外兩隻的提條 %（光狼人等只有速度強化的輔助視為 15%） */
+  boostPct: number;
+  /** 提條角是否提供速度強化 */
+  speedBuff: boolean;
+}
+
+/**
+ * 「水舞型提條打手」專用自動配置：
+ *   1. 有速度隊長技的魔靈 → 速隊長（例如水舞在據點戰提供 28% 速度隊長技）。
+ *   2. 其餘魔靈中，優先挑有全隊提條／速度強化技能、基礎速度最高者 → 提條角
+ *      （例如光狼人；沒有這類技能時才退而挑基礎速度最高者）。
+ *   3. 最後一隻 → 打手。
+ *   4. 出手順序：提條 1 → 打手 2 → 速隊長 3；另外兩隻會帶入提條角的提條 % 與速度強化。
+ */
+export function autoAssignDancerRoles(args: {
+  units: RoleUnit[];
+  context: DeckContext;
+  skillData: SkillData | null;
+}): DancerRolesOutcome | null {
+  const { units, context, skillData } = args;
+  if (units.length !== 3) return null;
+  const leader = leaderOf(units, context);
+  const leaderIndex = leader?.index ?? null;
+
+  const others = units
+    .map((u, i) => ({ u, i }))
+    .filter(({ i }) => i !== leaderIndex);
+  const boosters = others
+    .filter(({ u }) => boosterBoostOf(skillData, u.master) != null)
+    .sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i);
+  const boosterPick = boosters[0] ?? [...others].sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i)[0];
+  if (!boosterPick) return null;
+  const boosterIndex = boosterPick.i;
+
+  const remaining = units
+    .map((u, i) => ({ u, i }))
+    .filter(({ i }) => i !== leaderIndex && i !== boosterIndex)
+    .sort((a, b) => b.u.baseSpd - a.u.baseSpd || a.i - b.i);
+  const speedIndex = leaderIndex ?? remaining[0]?.i ?? null;
+  const dpsIndex = remaining.find(({ i }) => i !== speedIndex)?.i ?? remaining[0]?.i ?? null;
+
+  const roleOf = new Map<number, TeamRole>();
+  if (speedIndex != null) roleOf.set(speedIndex, "speed");
+  roleOf.set(boosterIndex, "booster");
+  if (dpsIndex != null && !roleOf.has(dpsIndex)) roleOf.set(dpsIndex, "dps");
+
+  const boostInfo = boosterBoostOf(skillData, units[boosterIndex].master);
+  const boostPct = boostInfo && boostInfo.pct > 0 ? boostInfo.pct : boostInfo?.speedBuff ? 15 : 0;
+  const speedBuff = !!boostInfo?.speedBuff;
+
+  const leaderSkill = leader ? SPD_LEADERS[String(leader.master)] : null;
+  const orderMap: Record<TeamRole, number> = { booster: 1, dps: 2, tank: 2, support: 2, speed: 3, free: 4 };
+  const assignments: RoleAssignment[] = [];
+  units.forEach((u, i) => {
+    const role = roleOf.get(i);
+    if (!role) return;
+    const applies = !!leaderSkill && spdLeaderApplies(leaderSkill, u.element, context);
+    assignments.push({
+      unitIndex: i,
+      role,
+      order: orderMap[role],
+      leadPct: leaderSkill && !applies ? 0 : null,
+    });
+  });
+  if (assignments.length !== units.length) return null;
+
+  return {
+    assignments,
+    leadPct: leader?.pct ?? 0,
+    leaderIndex,
+    boosterIndex,
+    boostPct,
+    speedBuff,
+  };
+}
+
 /** 各角色的預設配裝（自動判定角色時直接套用） */
 export const ROLE_SETUPS: Record<TeamRole, RoleSetup> = {
   speed: {
