@@ -149,6 +149,10 @@ type Size = 3 | 4 | 5;
 type BudgetKey = "fast" | "standard" | "full";
 type OwnedUnit = UnitView & { _dup: boolean };
 
+/** 水瓜 Chilling 被動速度加成（只在「速隊長(保護)・水瓜・打手」模板的水瓜提條角生效） */
+const CHILLING_PASSIVE_SPD = 39;
+const isChillingMaster = (master: number) => master === 20711;
+
 const BUDGETS: Record<BudgetKey, { label: string; pool: number; topK: number; beam: number; nodes: number; hint: string }> = {
   fast: { label: "快速", pool: 9, topK: 36, beam: 28, nodes: 2_000_000, hint: "每格 9 粒 · 約 0.5–1 秒" },
   standard: { label: "標準", pool: 10, topK: 60, beam: 48, nodes: 4_000_000, hint: "每格 10 粒 · 約 1–3 秒" },
@@ -1451,6 +1455,7 @@ export default function TeamOptimizerPage() {
   /** 即時接速試算：每隊各自依攻擊順序串接，並以鏡像對手在該 Tick 的攻擊條當門檻 */
   const followInfo = useMemo(() => {
     const rate = rta ? 1.5 : 7;
+    const autoRule = templateOf(templateId).autoRule;
     return Array.from({ length: teams }, (_, t) => {
       const rows = computeFollowPlan(
         members
@@ -1458,12 +1463,17 @@ export default function TeamOptimizerPage() {
           .filter(({ index }) => Math.floor(index / size) === t)
           .map(({ m, index }) => {
             const v = viewOf(m.unitId);
+            // 水瓜（Chilling）當提條角時，被動額外 +39 速度會計入實際面板速度與鏡像接速門檻
+            const passiveSpd =
+              autoRule === "chilling" && m.role === "booster" && v && isChillingMaster(v.monster.id)
+                ? CHILLING_PASSIVE_SPD
+                : 0;
             return {
               index,
               order: m.order,
               mode: (m.speedMode === "tick" ? "tick" : "panel") as "tick" | "panel",
               baseSpd: v?.base.spd ?? 0,
-              panelExtra: m.panelExtra,
+              panelExtra: m.panelExtra + passiveSpd,
               tick: m.tick,
               boostPct: m.boostPct,
               speedBuff: m.speedBuff,
@@ -1503,7 +1513,7 @@ export default function TeamOptimizerPage() {
         ordered: [...rows].sort((a, b) => a.position - b.position),
       };
     });
-  }, [members, teams, size, summary, rta, oppSpd, leadPcts]);
+  }, [members, teams, size, summary, rta, oppSpd, leadPcts, templateId]);
 
   /** 用全域索引找接速資料（套用下限用） */
   const followRowOf = (index: number) => {
@@ -2773,6 +2783,19 @@ export default function TeamOptimizerPage() {
                   </label>
                 )}
               </div>
+
+              {autoTemplateRule === "chilling" && m.role === "booster" && v && isChillingMaster(v.monster.id) && m.speedMode !== "tick" && m.panelExtra > 0 && (
+                <div className="team-chilling-passive-hint">
+                  水瓜被動速度加成 <b>+{CHILLING_PASSIVE_SPD}</b>：實際面板速度{" "}
+                  <b className="gold">
+                    {v.base.spd + leadBonus(v.base.spd, leadPctOf(i)) + m.panelExtra + CHILLING_PASSIVE_SPD}
+                  </b>
+                  <span className="dim">
+                    （基礎 {v.base.spd} ＋ 隊長 {leadBonus(v.base.spd, leadPctOf(i))} ＋ 額外 {m.panelExtra} ＋ 被動 {CHILLING_PASSIVE_SPD}）
+                  </span>
+                  ；隊友接速要求已按此速度計算。
+                </div>
+              )}
 
               {autoTemplateActive && m.role === "booster" && m.speedMode !== "tick" && m.panelExtra > 0 && (
                 <div className="team-mirror-confirm">

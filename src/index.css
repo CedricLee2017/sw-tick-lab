@@ -3266,3 +3266,15 @@ p { margin: 0; }
 }
 .team-speed-shortfall-row { margin-top: 4px; }
 .team-speed-shortfall-row b { color: #fff1dc; }
+
+/* ── 一鍵配隊：水瓜被動速度 +39 提示 ── */
+.team-chilling-passive-hint {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(90, 169, 255, .38);
+  border-radius: 9px;
+  background: rgba(90, 169, 255, .08);
+  color: #b9dcff;
+  font-size: 11px;
+  line-height: 1.6;
+}
