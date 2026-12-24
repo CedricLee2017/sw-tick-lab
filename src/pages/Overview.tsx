@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Activity, ArrowUpRight, Gem, Sparkles, Star, Users } from "lucide-react";
 import { useStore } from "../store";
 import { useSummary, type TopEffKey } from "../lib/accountStats";
+import { EFFICIENCY_WEIGHT_OPTIONS, normalizeEfficiencyWeights } from "../lib/stats";
 import { ELEMENTS, SET_BY_ID } from "../lib/constants";
 import { fmt, setColor, statText } from "../components/ui";
 import { EmptyState } from "../components/ui";
@@ -10,6 +11,7 @@ import { ArtifactTopTables } from "../components/ArtifactTopTables";
 
 export default function OverviewPage() {
   const account = useStore((s) => s.account);
+  const effWeights = normalizeEfficiencyWeights(useStore((s) => s.settings.effWeights));
   const summary = useSummary();
   const [effTab, setEffTab] = useState<TopEffKey>("all");
 
@@ -28,6 +30,7 @@ export default function OverviewPage() {
     { key: "swift", label: "迅速" },
   ];
   const effRows = summary.topEff[effTab];
+  const effWeightText = EFFICIENCY_WEIGHT_OPTIONS.map((o) => `${o.label} ${effWeights[o.t] ?? 1}`).join(" · ");
 
   return (
     <>
@@ -40,7 +43,12 @@ export default function OverviewPage() {
           v={fmt(account.artifacts.length)}
           sub={`已裝備 ${fmt(account.artifacts.filter((a) => a.occupied > 0).length)} 件`}
         />
-        <Tile icon={<Star size={16} />} k="平均符文效率" v={`${summary.avgEff.toFixed(1)}%`} sub="SWOP 公式（主屬性＋副屬權重）" />
+        <Tile
+          icon={<Star size={16} />}
+          k="平均符文效率"
+          v={`${summary.avgEff.toFixed(1)}%`}
+          sub={`最佳 ${summary.effSampleCount} 粒 · 主屬性＋副屬性按比重加權`}
+        />
       </div>
 
       <div className="grid g2" style={{ marginTop: 16 }}>
@@ -173,7 +181,8 @@ export default function OverviewPage() {
         <div className="card-head">
           <div>
             <div className="card-title">最高效率符文 Top 100</div>
-            <div className="card-sub">只計 6★ 符文；效率採 SWOP 公式（含精煉；預設固定體攻防權重 0.5、其他 1）</div>
+            <div className="card-sub">只計 6★ 符文；效率以主屬性＋副屬性按比重加權計算（含精煉）</div>
+            <div className="tiny dim" style={{ marginTop: 3 }}>目前比重：{effWeightText}</div>
           </div>
           <div className="row wrap" style={{ gap: 6 }}>
             {effTabs.map((t) => (
@@ -280,7 +289,7 @@ export default function OverviewPage() {
           <div className="kv"><span className="k">建築資料</span><span className="v">{account.buildings.length} 項</span></div>
           <div className="kv"><span className="k">速度圖騰</span><span className="v">{(() => { const b = account.buildings.find((x) => x.id === 7); return b ? `${[1,2,2.5,3,4,5,5.5,6,7,8,8.5,9,10,11,11.5,12,13,14,14.5,15][b.level - 1]}%` : "未偵測"; })()}</span></div>
           <div className="kv"><span className="k">已裝備符文</span><span className="v">{equipped}</span></div>
-          <div className="kv"><span className="k">符文總效率值</span><span className="v">{fmt(Math.round(account.runes.reduce((s, r) => s + r.eff, 0)))}</span></div>
+          <div className="kv"><span className="k">最佳 {summary.effSampleCount} 粒總效率值</span><span className="v">{fmt(Math.round(summary.totalEff))}</span></div>
         </div>
       </div>
     </>

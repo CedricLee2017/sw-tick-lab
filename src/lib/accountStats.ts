@@ -6,14 +6,16 @@ import type { Account, Artifact, BonusConfig, Monster, Rune, Stats, Unit } from 
 /** 總覽「高速符文」的速度門檻 */
 export const SPEED_THRESHOLDS = [30, 28, 27] as const;
 
-/** 總覽「最高效率符文」只看 6 星（SWOP 公式，含目前效率權重） */
+/** 總覽「最高效率符文」只看 6 星（主屬性＋副屬性比重計算，含目前效率權重） */
 export const TOP_EFF_LIMIT = 100;
+/** 總覽平均／總效率只計算效率最高的 400 粒符文 */
+export const BEST_EFF_LIMIT = 400;
 export const TOP_EFF_SET_IDS = { violent: 13, will: 15, swift: 3 } as const;
 export type TopEffKey = "all" | keyof typeof TOP_EFF_SET_IDS;
 
 export interface RuneEffEntry {
   rune: Rune;
-  /** 效率：SWOP 公式（含精煉與目前效率權重） */
+  /** 效率：主屬性＋副屬性按比重加權（含精煉與目前效率權重） */
   eff: number;
   /** 符文速度：速度副屬性（含精煉）＋ 速度固有屬性 */
   spd: number;
@@ -69,7 +71,12 @@ export interface AccountSummary {
   byNat: Record<number, number>;
   topSpeed: UnitView[];
   sixStar: number;
+  /** 平均效率：只取效率最高的 BEST_EFF_LIMIT（400）粒符文 */
   avgEff: number;
+  /** 最佳 400 粒符文的效率總和 */
+  totalEff: number;
+  /** 實際納入平均／總效率計算的符文數（不足 400 時等於全部） */
+  effSampleCount: number;
   sets: Record<number, number>;
   grades: Record<number, number>;
   slots: Record<number, number>;
@@ -106,7 +113,13 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     slots[r.slot] = (slots[r.slot] ?? 0) + 1;
   }
 
-  const avgEff = account.runes.length ? account.runes.reduce((s, r) => s + r.eff, 0) / account.runes.length : 0;
+  // 只計算效率最高的 400 粒符文（不足 400 粒時取全部）
+  const bestEffRunes = [...account.runes]
+    .sort((a, b) => b.eff - a.eff || b.id - a.id)
+    .slice(0, BEST_EFF_LIMIT);
+  const totalEff = bestEffRunes.reduce((s, r) => s + r.eff, 0);
+  const avgEff = bestEffRunes.length ? totalEff / bestEffRunes.length : 0;
+  const effSampleCount = bestEffRunes.length;
 
   // 高速符文：速度副屬性（含精煉）＋ 速度固有屬性
   const speedCounts: SpeedThresholdCount[] = SPEED_THRESHOLDS.map((threshold) => {
@@ -120,7 +133,7 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     return { threshold, all, sets };
   });
 
-  // 6 星符文效率排行（SWOP 公式＋目前效率權重）
+  // 6 星符文效率排行（主屬性＋副屬性比重＋目前效率權重）
   const effPool: RuneEffEntry[] = account.runes
     .filter((r) => r.grade === 6)
     .map((r) => ({ rune: r, eff: runeEfficiency(r, true).current, spd: runeSpeed(r) }));
@@ -151,6 +164,8 @@ export function summarize(account: Account, bonus: BonusConfig, rta = false): Ac
     topSpeed: [...views].sort((a, b) => (b.stats.panelSpd ?? b.stats.spd) - (a.stats.panelSpd ?? a.stats.spd)).slice(0, 12),
     sixStar: account.units.filter((u) => u.stars === 6).length,
     avgEff,
+    totalEff,
+    effSampleCount,
     sets,
     grades,
     slots,
